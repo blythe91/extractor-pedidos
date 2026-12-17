@@ -2,6 +2,7 @@
 import { GoogleGenAI } from "@google/genai";
 import { CONFIG } from "./config.js";
 import { crearPrompt } from "./prompt.js";
+import { validarPedido } from "./validar.js";
 
 // Inicializar Gemini.
 const ai = new GoogleGenAI({
@@ -23,10 +24,8 @@ export async function extraerPedido(mensaje) {
     throw new Error("Debes proporcionar un mensaje válido.");
   }
 
-  // Obtener la fecha actual.
   const fechaHoraActual = obtenerFechaHoraActual();
 
-  // Construir las instrucciones para Gemini.
   const prompt = crearPrompt({
     fechaHoraActual,
     mensaje,
@@ -43,14 +42,13 @@ export async function extraerPedido(mensaje) {
       },
     });
 
-    // Obtener la respuesta de Gemini.
     const textoRespuesta = response.text;
 
     if (!textoRespuesta) {
       throw new Error("Gemini devolvió una respuesta vacía.");
     }
 
-    // Convertir el texto JSON en un objeto JavaScript.
+    // Convertir la respuesta a objeto JavaScript.
     let pedido;
 
     try {
@@ -61,10 +59,29 @@ export async function extraerPedido(mensaje) {
       );
     }
 
-    return pedido;
+    // Validar el pedido con Zod.
+    console.log("Validando pedido con Zod...");
+
+    const resultado = validarPedido(pedido);
+
+    if (!resultado.success) {
+      console.error("El pedido no superó la validación:");
+
+      console.error(
+        JSON.stringify(resultado.error.issues, null, 2)
+      );
+
+      throw new Error(
+        "El pedido contiene datos inválidos y no puede continuar."
+      );
+    }
+
+    console.log("Pedido validado correctamente.");
+
+    return resultado.data;
 
   } catch (error) {
-    console.error("Error al extraer el pedido:");
+    console.error("Error al procesar el pedido:");
     console.error(error.message);
     throw error;
   }

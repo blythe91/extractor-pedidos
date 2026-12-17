@@ -23,6 +23,9 @@ Cada pedido debe contener:
   - sku: código del producto, si se conoce.
 - notas: instrucciones adicionales del cliente.
 - requiere_revision: true o false.
+- Las horas deben expresarse exclusivamente en formato HH:mm.
+- No incluir segundos.
+- Ejemplo: 10:00, no 10:00:00.
 
 ### Unidades comerciales permitidas
 
