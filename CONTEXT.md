@@ -1,4 +1,5 @@
 <<<<<<< HEAD
+<<<<<<< HEAD
 # CONTEXT.md — Green Gold: Sistema Inteligente de Gestión de Pedidos
 
 > Versión 3.0 · Proyecto técnico: `extractor-pedidos` · Idioma: español · Zona horaria: America/Caracas
@@ -171,6 +172,8 @@ Inventario y reservas · pagos y morosidad · autenticación real · máquinas d
 8. No proponer servicios de pago ni despliegues. No pedir ni mostrar API keys.
 9. **Prioridad inmediata:** cerrar S1 (`SPEC.md` v2) y completar S2 con mensajes sintéticos de promotores. No adelantar inventario, pagos ni despacho.
 =======
+=======
+>>>>>>> 0be383980431f01848b21bd52ffa00a218476fea
 
 proyecto:
   nombre: "Green Gold - Sistema Inteligente de Gestión de Pedidos"
@@ -661,4 +664,7 @@ proyecto:
       - "Cerrar S1 con la nueva especificación."
       - "Completar S2 con mensajes de promotores."
       - "No adelantar la construcción de módulos de inventario o despacho."
+<<<<<<< HEAD
 >>>>>>> 0be3839 (refactor: corrige el cod mediante antigravity)
+=======
+>>>>>>> 0be383980431f01848b21bd52ffa00a218476fea
