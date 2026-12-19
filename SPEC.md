@@ -11,7 +11,7 @@ para registrar pedidos de Green Gold.
 Cada pedido debe contener:
 
 - cliente: nombre del cliente, si aparece.
-- fecha_entrega: fecha solicitada para recibir el pedido.
+- fecha_entrega: fecha solicitada para recibir el pedido, exclusivamente en formato YYYY-MM-DD (ejemplo: "2026-12-19"). No incluir hora ni zona horaria.
 - hora_entrega: hora solicitada, si aparece.
 - direccion: dirección de entrega, si corresponde.
 - modalidad_entrega: "domicilio", "recoger" o "no_especificado".
@@ -64,24 +64,19 @@ Te transfiero."
   "metodo_pago": "transferencia",
   "items": [
     {
-    "producto": "mango",
-    "cantidad": 3,
-    "unidad": "cajas",
-    "sku": null
+      "producto": "mango",
+      "cantidad": 3,
+      "unidad": "cajas",
+      "sku": null
     }
   ],
   "notas": null,
   "requiere_revision": false
 }
-## 5. Reglas sobre cantidades y unidades
 
-Las unidades permitidas son:
+## 6. Reglas sobre cantidades y unidades
 
-- kilogramos
-- piezas
-- paquetes
-- unidades
-- cajas
+Utilizar únicamente las unidades comerciales permitidas definidas en la sección 2.
 
 Reglas:
 
