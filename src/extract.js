@@ -4,7 +4,11 @@ import {
   crearContenidoUsuario,
   crearInstruccionSistema,
 } from "./prompt.js";
-import { pedidoJsonSchema, validarPedido } from "./validar.js";
+import {
+  pedidoJsonSchema,
+  validarPedido,
+  validarPedidoFinal,
+} from "./validar.js";
 
 export class ErrorExtraccionPedido extends Error {
   constructor(message, { code = "ERROR_EXTRACCION", cause, issues = null } = {}) {
@@ -45,6 +49,38 @@ function obtenerFechaHoraActual(fecha = new Date()) {
   return `${textoLocalizado} (ISO: ${fechaIso} ${horaActual}, zona horaria: ${CONFIG.zonaHoraria})`;
 }
 
+// Extrae el código obligatorio de promotor al inicio del mensaje original.
+export function extraerCodigoPromotor(mensaje) {
+  if (typeof mensaje !== "string") {
+    return null;
+  }
+
+  const coincidencia = mensaje.trim().match(/^PRM-\d{3}(?=\s|$)/);
+  return coincidencia ? coincidencia[0] : null;
+}
+
+// Calcula requiere_revision exclusivamente con reglas de la aplicación.
+export function calcularRequiereRevision(
+  pedido,
+  { promotorEsperado, promotorCoincide }
+) {
+  if (promotorEsperado === null || !promotorCoincide) {
+    return true;
+  }
+
+  if (pedido.items.length === 0) {
+    return true;
+  }
+
+  if (pedido.ambiguedades.length > 0 || pedido.faltantes.length > 0) {
+    return true;
+  }
+
+  return pedido.items.some(
+    (item) => item.cantidad === null || item.unidad === null
+  );
+}
+
 // Función principal del extractor.
 export async function extraerPedido(mensaje) {
   if (typeof mensaje !== "string" || !mensaje.trim()) {
@@ -53,6 +89,7 @@ export async function extraerPedido(mensaje) {
     });
   }
 
+  const promotorEsperado = extraerCodigoPromotor(mensaje);
   const ai = obtenerClienteGemini();
   const fechaHoraActual = obtenerFechaHoraActual();
   const systemInstruction = crearInstruccionSistema();
@@ -118,5 +155,67 @@ export async function extraerPedido(mensaje) {
     );
   }
 
-  return resultado.data;
+  const datosGemini = resultado.data;
+  const ambiguedades = [...datosGemini.ambiguedades];
+  const faltantes = [...datosGemini.faltantes];
+
+  let promotorFinal = promotorEsperado;
+  let promotorCoincide = true;
+
+  if (promotorEsperado === null) {
+    promotorFinal = null;
+    promotorCoincide = false;
+
+    const yaTieneFaltantePromotor = faltantes.some((item) =>
+      item.toLowerCase().includes("promotor")
+    );
+    if (!yaTieneFaltantePromotor) {
+      faltantes.push(
+        "No se encontró un código de promotor válido (formato PRM-000) al inicio del mensaje."
+      );
+    }
+
+    if (datosGemini.promotor_codigo !== null) {
+      ambiguedades.push(
+        `Gemini devolvió un código de promotor (${datosGemini.promotor_codigo}) que no está presente al inicio del mensaje original.`
+      );
+    }
+  } else if (datosGemini.promotor_codigo !== promotorEsperado) {
+    promotorCoincide = false;
+    promotorFinal = promotorEsperado;
+    ambiguedades.push(
+      `El código de promotor devuelto por Gemini (${datosGemini.promotor_codigo ?? "null"}) no coincide con el código del mensaje original (${promotorEsperado}).`
+    );
+  }
+
+  const pedidoConReglas = {
+    ...datosGemini,
+    promotor_codigo: promotorFinal,
+    ambiguedades,
+    faltantes,
+  };
+
+  const requiere_revision = calcularRequiereRevision(pedidoConReglas, {
+    promotorEsperado,
+    promotorCoincide,
+  });
+
+  const pedidoFinal = {
+    ...pedidoConReglas,
+    requiere_revision,
+  };
+
+  const validacionFinal = validarPedidoFinal(pedidoFinal);
+
+  if (!validacionFinal.success) {
+    throw new ErrorExtraccionPedido(
+      "El pedido final no cumple con el contrato de salida.",
+      {
+        code: "VALIDACION_FINAL_INVALIDA",
+        issues: validacionFinal.error.issues,
+      }
+    );
+  }
+
+  return validacionFinal.data;
 }

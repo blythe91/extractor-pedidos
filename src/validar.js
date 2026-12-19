@@ -4,12 +4,25 @@ import { CONFIG } from "./config.js";
 // Unidades comerciales permitidas por Green Gold (fuente única: CONFIG).
 const unidadSchema = z.enum(CONFIG.unidadesPermitidas);
 
+// Código de promotor con formato obligatorio PRM-001, PRM-002, etc.
+export const promotorCodigoSchema = z
+  .string()
+  .trim()
+  .regex(/^PRM-\d{3}$/, "El código del promotor debe tener formato PRM-000")
+  .nullable();
+
 // Campos de texto opcionales: si vienen presentes, no pueden estar vacíos.
 const textoOpcionalSchema = z
   .string()
   .trim()
   .min(1, "El campo no puede estar vacío; utiliza null si no existe dato.")
   .nullable();
+
+// Elementos de listas de ambigüedades y faltantes.
+const textoListaSchema = z
+  .string()
+  .trim()
+  .min(1, "Los elementos de la lista no pueden estar vacíos.");
 
 // Esquema de cada producto.
 const itemSchema = z.object({
@@ -22,8 +35,10 @@ const itemSchema = z.object({
   sku: textoOpcionalSchema,
 }).strict();
 
-// Esquema completo del pedido.
+// Esquema de respuesta esperada de Gemini (sin requiere_revision).
 export const pedidoSchema = z.object({
+  promotor_codigo: promotorCodigoSchema,
+
   cliente: textoOpcionalSchema,
 
   fecha_entrega: z.string()
@@ -58,26 +73,15 @@ export const pedidoSchema = z.object({
 
   notas: textoOpcionalSchema,
 
-  requiere_revision: z.boolean(),
-}).strict().superRefine((pedido, ctx) => {
-  if (pedido.items.length === 0 && !pedido.requiere_revision) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["requiere_revision"],
-      message: "Si no hay productos en items, requiere_revision debe ser true.",
-    });
-  }
+  ambiguedades: z.array(textoListaSchema),
 
-  pedido.items.forEach((item, index) => {
-    if (item.cantidad === null && !pedido.requiere_revision) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["requiere_revision"],
-        message: `El producto en items[${index}] tiene cantidad ambigua (null), por lo que requiere_revision debe ser true.`,
-      });
-    }
-  });
-});
+  faltantes: z.array(textoListaSchema),
+}).strict();
+
+// Esquema del JSON final devuelto por la aplicación (incluye requiere_revision).
+export const pedidoFinalSchema = pedidoSchema.extend({
+  requiere_revision: z.boolean(),
+}).strict();
 
 // Propiedades de JSON Schema admitidas por responseJsonSchema en @google/genai.
 const CLAVES_JSON_SCHEMA_SOPORTADAS = new Set([
@@ -149,7 +153,12 @@ export const pedidoJsonSchema = limpiarJsonSchemaParaGemini(
   z.toJSONSchema(pedidoSchema)
 );
 
-// Función pública para validar un pedido.
+// Función pública para validar la respuesta de Gemini.
 export function validarPedido(pedido) {
   return pedidoSchema.safeParse(pedido);
+}
+
+// Función pública para validar el pedido final de la aplicación.
+export function validarPedidoFinal(pedido) {
+  return pedidoFinalSchema.safeParse(pedido);
 }
