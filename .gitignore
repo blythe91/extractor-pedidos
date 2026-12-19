@@ -4,6 +4,9 @@ node_modules/
 .env.*
 !.env.example
 
+secrets/
+.cache/
+
 credentials.json
 service-account*.json
 *.pem

@@ -50,7 +50,8 @@ extractor-pedidos/
 ├── data/                       # Datos del proyecto
 │
 ├── src/
-│   ├── config.js               # Configuración general
+│   ├── config.js               # Configuración pura del negocio y modelo
+│   ├── gemini.js               # Carga de .env y cliente reutilizable de Gemini
 │   ├── hola.js                 # Prueba de conexión con Gemini
 │   ├── prompt.js               # Construcción dinámica del prompt
 │   ├── extract.js              # Extracción de pedidos

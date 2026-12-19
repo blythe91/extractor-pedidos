@@ -226,6 +226,19 @@ Mensaje sintético enviado por un promotor:
 
 "Hola, tengo un pedido para Ana Pérez. Necesita 3 cajas de mango y 5 kilos de salchicha para mañana a las 10. Entregar en su domicilio, calle Reforma 123. Pagará por transferencia."
 
+### 10.1 Tres ejemplos adicionales de estilo (sintéticos, sin datos personales)
+
+*Ejemplos sintéticos de referencia creados para pruebas de redacción; no contienen datos reales ni provienen de clientes.*
+
+1. **Claro, retiro en tienda y pago en efectivo:**
+   > "Buenos días, anótale a Comercio Ejemplo Norte: 2 paquetes de queso y 4 unidades de mantequilla para pasado mañana a las 14:30. Pasan a recoger en tienda y pagan en efectivo. Favor enviar bien frío."
+
+2. **Ambiguo y con datos faltantes:**
+   > "Hola, mándale unas cajas de mango y lo de siempre al cliente de la zona centro, creo que para esta semana. Después te confirmo el pago."
+
+3. **Contradictorio y sin modalidad definida:**
+   > "Pedido para Tienda Demo Sur: 6 kilos de tomate, no perdón, mejor 8 kilos de tomate y 1 caja de limón para el próximo viernes. Avísame si se los mandamos o pasan."
+
 ## 11. Ejemplo de salida esperada
 
 ```json
