@@ -1,13 +1,11 @@
 
-import { GoogleGenAI } from "@google/genai";
 import { CONFIG } from "./config.js";
-
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-});
+import { obtenerClienteGemini } from "./gemini.js";
 
 async function main() {
   try {
+    const ai = obtenerClienteGemini();
+
     console.log("Conectando con Gemini...");
     console.log(`Modelo: ${CONFIG.modelo}`);
 

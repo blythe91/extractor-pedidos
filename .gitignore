@@ -4,4 +4,13 @@ node_modules/
 .env.*
 !.env.example
 
+credentials.json
+service-account*.json
+*.pem
+*.key
+
 data/*.csv
+data/*.json
+data/*.jsonl
+data/*.xlsx
+*.log

@@ -1,23 +1,17 @@
-import "dotenv/config";
-
-export const CONFIG = {
+export const CONFIG = Object.freeze({
   modelo: "gemini-3.5-flash-lite",
+  temperatura: 0,
   pais: "Venezuela",
   ciudad: "San Cristóbal",
   estado: "Táchira",
   zonaHoraria: "America/Caracas",
   idioma: "es",
-  unidadesPermitidas: [
+  locale: "es-VE",
+  unidadesPermitidas: Object.freeze([
     "kilogramos",
     "piezas",
     "paquetes",
     "unidades",
     "cajas",
-    ],
-};
-
-if (!process.env.GEMINI_API_KEY) {
-  throw new Error(
-    "Falta configurar GEMINI_API_KEY en el archivo .env"
-  );
-}
+  ]),
+});

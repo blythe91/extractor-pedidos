@@ -59,7 +59,7 @@ extractor-pedidos/
 ├── test/
 │   ├── probar-prompt.js        # Pruebas del prompt
 │   ├── probar-extract.js       # Pruebas de extracción
-│   └── probar-validacion.js    # Pruebas de validación
+│   └── probar-validar.js       # Pruebas de validación
 │
 ├── .env.example                # Plantilla de variables de entorno
 ├── .gitignore                  # Archivos excluidos de Git
@@ -213,6 +213,12 @@ Para probar la conexión con Gemini:
 node src/hola.js
 ```
 
+Para probar la generación del prompt:
+
+```bash
+node test/probar-prompt.js
+```
+
 Para ejecutar una prueba de extracción:
 
 ```bash
@@ -222,7 +228,7 @@ node test/probar-extract.js
 Para ejecutar las pruebas de validación:
 
 ```bash
-node test/probar-validacion.js
+node test/probar-validar.js
 ```
 
 ## Flujo de procesamiento

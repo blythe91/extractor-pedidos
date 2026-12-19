@@ -2,15 +2,18 @@
   "name": "extractor-pedidos",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "src/extract.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "node src/hola.js"
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "dependencies": {
     "@google/genai": "^3.11.1",
     "dotenv": "^18.0.10",

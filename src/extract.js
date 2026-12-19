@@ -1,88 +1,122 @@
-
-import { GoogleGenAI } from "@google/genai";
 import { CONFIG } from "./config.js";
-import { crearPrompt } from "./prompt.js";
-import { validarPedido } from "./validar.js";
+import { obtenerClienteGemini } from "./gemini.js";
+import {
+  crearContenidoUsuario,
+  crearInstruccionSistema,
+} from "./prompt.js";
+import { pedidoJsonSchema, validarPedido } from "./validar.js";
 
-// Inicializar Gemini.
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-});
+export class ErrorExtraccionPedido extends Error {
+  constructor(message, { code = "ERROR_EXTRACCION", cause, issues = null } = {}) {
+    super(message, cause ? { cause } : undefined);
+    this.name = "ErrorExtraccionPedido";
+    this.code = code;
+    this.issues = issues;
+  }
+}
 
-// Obtener fecha y hora actuales de Venezuela.
-function obtenerFechaHoraActual() {
-  return new Intl.DateTimeFormat("es-VE", {
+// Obtener fecha y hora actuales de referencia en la zona horaria del negocio,
+// incluyendo explícitamente la fecha ISO (YYYY-MM-DD) y la hora (HH:mm).
+function obtenerFechaHoraActual(fecha = new Date()) {
+  const textoLocalizado = new Intl.DateTimeFormat(CONFIG.locale, {
     dateStyle: "full",
     timeStyle: "short",
     timeZone: CONFIG.zonaHoraria,
-  }).format(new Date());
+  }).format(fecha);
+
+  const partes = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: CONFIG.zonaHoraria,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })
+      .formatToParts(fecha)
+      .map(({ type, value }) => [type, value])
+  );
+
+  const horaIso = partes.hour === "24" ? "00" : partes.hour;
+  const fechaIso = `${partes.year}-${partes.month}-${partes.day}`;
+  const horaActual = `${horaIso}:${partes.minute}`;
+
+  return `${textoLocalizado} (ISO: ${fechaIso} ${horaActual}, zona horaria: ${CONFIG.zonaHoraria})`;
 }
 
 // Función principal del extractor.
 export async function extraerPedido(mensaje) {
   if (typeof mensaje !== "string" || !mensaje.trim()) {
-    throw new Error("Debes proporcionar un mensaje válido.");
+    throw new ErrorExtraccionPedido("Debes proporcionar un mensaje válido.", {
+      code: "ENTRADA_INVALIDA",
+    });
   }
 
+  const ai = obtenerClienteGemini();
   const fechaHoraActual = obtenerFechaHoraActual();
-
-  const prompt = crearPrompt({
+  const systemInstruction = crearInstruccionSistema();
+  const contents = crearContenidoUsuario({
     fechaHoraActual,
     mensaje,
   });
 
-  try {
-    console.log("Enviando pedido a Gemini...");
+  let response;
 
-    const response = await ai.models.generateContent({
+  try {
+    response = await ai.models.generateContent({
       model: CONFIG.modelo,
-      contents: prompt,
+      contents,
       config: {
+        systemInstruction,
+        temperature: CONFIG.temperatura,
         responseMimeType: "application/json",
+        responseJsonSchema: pedidoJsonSchema,
       },
     });
-
-    const textoRespuesta = response.text;
-
-    if (!textoRespuesta) {
-      throw new Error("Gemini devolvió una respuesta vacía.");
-    }
-
-    // Convertir la respuesta a objeto JavaScript.
-    let pedido;
-
-    try {
-      pedido = JSON.parse(textoRespuesta);
-    } catch {
-      throw new Error(
-        "Gemini devolvió una respuesta que no es JSON válido."
-      );
-    }
-
-    // Validar el pedido con Zod.
-    console.log("Validando pedido con Zod...");
-
-    const resultado = validarPedido(pedido);
-
-    if (!resultado.success) {
-      console.error("El pedido no superó la validación:");
-
-      console.error(
-        JSON.stringify(resultado.error.issues, null, 2)
-      );
-
-      throw new Error(
-        "El pedido contiene datos inválidos y no puede continuar."
-      );
-    }
-
-    console.log("Pedido validado correctamente.");
-
-    return resultado.data;
-
   } catch (error) {
-    console.error("Error al procesar el pedido:");
-    console.error(error.message);
-    throw error;
+    throw new ErrorExtraccionPedido(
+      `Error al comunicarse con la API de Gemini: ${error.message}`,
+      {
+        code: "ERROR_API_GEMINI",
+        cause: error,
+      }
+    );
   }
+
+  const textoRespuesta = response.text;
+
+  if (!textoRespuesta || !textoRespuesta.trim()) {
+    throw new ErrorExtraccionPedido("Gemini devolvió una respuesta vacía.", {
+      code: "RESPUESTA_VACIA",
+    });
+  }
+
+  let pedido;
+
+  try {
+    pedido = JSON.parse(textoRespuesta);
+  } catch (error) {
+    throw new ErrorExtraccionPedido(
+      "Gemini devolvió una respuesta que no es JSON válido.",
+      {
+        code: "JSON_INVALIDO",
+        cause: error,
+      }
+    );
+  }
+
+  const resultado = validarPedido(pedido);
+
+  if (!resultado.success) {
+    throw new ErrorExtraccionPedido(
+      "El pedido contiene datos inválidos y no puede continuar.",
+      {
+        code: "VALIDACION_INVALIDA",
+        issues: resultado.error.issues,
+      }
+    );
+  }
+
+  return resultado.data;
 }
