@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { abrirBaseDatos, verificarIntegridad } from "../src/db/conexion.js";
-import { TABLAS_MODELO_V1_2, VERSION_ESQUEMA } from "../src/db/esquema.js";
+import { abrirBaseDatos, verificarIntegridad } from "../db/conexion.js";
+import { TABLAS_MODELO_V1_2, VERSION_ESQUEMA } from "../db/esquema.js";
 import {
   inicializarBaseDatos,
   migrarBaseDatos,
-} from "../src/db/migraciones.js";
+} from "../db/migraciones.js";
 
 function crearDbTemporal() {
   const dir = mkdtempSync(join(tmpdir(), "gg-sqlite-"));

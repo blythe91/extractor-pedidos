@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { CONFIG } from "../config.js";
+import { CONFIG } from "../src/config.js";
 
 /**
  * Abre una conexión SQLite activando claves foráneas y modo WAL.

@@ -519,9 +519,9 @@ No se instaló `better-sqlite3`: la persistencia utiliza el módulo nativo `node
 - `src/evaluar.js`
 - `src/cache.js`
 - `src/reintentos.js`
-- `src/db/conexion.js`
-- `src/db/esquema.js`
-- `src/db/migraciones.js`
+- `db/conexion.js`
+- `db/esquema.js`
+- `db/migraciones.js`
 - `data/cases.json`
 - `data/modelo_er_green_gold.json`
 - `test/cases.test.js`
@@ -540,9 +540,9 @@ No se instaló `better-sqlite3`: la persistencia utiliza el módulo nativo `node
 
 Archivos:
 
-- `src/db/conexion.js`: apertura de conexiones, `PRAGMA foreign_keys = ON`, `busy_timeout`, modo WAL e integridad.
-- `src/db/esquema.js`: versión del esquema `1.2.0`, las 21 entidades, DDL, restricciones, índices y triggers.
-- `src/db/migraciones.js`: inicialización y migraciones transaccionales.
+- `db/conexion.js`: apertura de conexiones, `PRAGMA foreign_keys = ON`, `busy_timeout`, modo WAL e integridad.
+- `db/esquema.js`: versión del esquema `1.2.0`, las 21 entidades, DDL, restricciones, índices y triggers.
+- `db/migraciones.js`: inicialización y migraciones transaccionales.
 - `test/db-esquema.test.js`: pruebas de integridad del modelo y migraciones.
 
 Configuración:
