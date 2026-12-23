@@ -24,4 +24,7 @@ export const CONFIG = Object.freeze({
     factorExponencial: 2,
     jitterMaxMs: 300,
   }),
+  db: Object.freeze({
+    ruta: "data/green_gold.sqlite",
+  }),
 });
