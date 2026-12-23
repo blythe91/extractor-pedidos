@@ -1,0 +1,1422 @@
+{
+  "metadata": {
+    "project": "Green Gold - Extractor y gestión de pedidos",
+    "version": "1.2-propuesta",
+    "status": "BORRADOR_PENDIENTE_DE_VALIDACION",
+    "created_date": "2026-12-23",
+    "database_target": "SQLite",
+    "language": "es",
+    "supersedes": "modelo_er_green_gold_v1_1",
+    "scope": "Modelo conceptual y diccionario de datos; no implica implementación.",
+    "design_note": "Se incorporan las decisiones aprobadas para clientes, proveedores, familias, SKU, unidades y modalidades de venta. No se modela transformación productiva."
+  },
+  "enums": {
+    "tipo_producto": [
+      "PROPIO",
+      "ALIADO"
+    ],
+    "estado_registro": [
+      "ACTIVO",
+      "INACTIVO"
+    ],
+    "estado_pedido": [
+      "BORRADOR",
+      "PENDIENTE_REVISION",
+      "APROBADO",
+      "EN_PREPARACION",
+      "PARCIALMENTE_DESPACHADO",
+      "DESPACHADO",
+      "CANCELADO"
+    ],
+    "tipo_excepcion": [
+      "CANTIDAD_MINIMA",
+      "FALTA_INVENTARIO",
+      "OTRA"
+    ],
+    "tipo_descuento": [
+      "ETIQUETA_EMPAQUE",
+      "PIEZA_COMPLETA",
+      "VOLUMEN"
+    ],
+    "tipo_condicion_precio": [
+      "MAYORISTA",
+      "PUBLICO",
+      "COMBO"
+    ],
+    "moneda": [
+      "COP",
+      "USD",
+      "VES"
+    ],
+    "tipo_movimiento_inventario": [
+      "ENTRADA",
+      "RESERVA_PEDIDO",
+      "LIBERACION_RESERVA",
+      "ASIGNACION_REPOSICION",
+      "DESPACHO",
+      "DEVOLUCION_FISICA",
+      "AJUSTE_AUTORIZADO",
+      "REVERSO_RESERVA_CANCELACION"
+    ],
+    "estado_compromiso": [
+      "ACTIVO",
+      "CUMPLIDO",
+      "CANCELADO"
+    ],
+    "tipo_modalidad_venta": [
+      "PESO",
+      "UNIDAD",
+      "PAQUETE",
+      "CAJA",
+      "PIEZA_COMPLETA",
+      "OTRA"
+    ],
+    "estado_asignacion_proveedor": [
+      "ACTIVA",
+      "FINALIZADA"
+    ]
+  },
+  "entities": [
+    {
+      "name": "USUARIOS",
+      "description": "Personas autorizadas a operar el sistema.",
+      "fields": [
+        [
+          "usuario_id",
+          "INTEGER",
+          "PK",
+          "Identificador interno."
+        ],
+        [
+          "nombre",
+          "TEXT",
+          "NOT NULL",
+          "Nombre del usuario."
+        ],
+        [
+          "rol",
+          "TEXT",
+          "NOT NULL",
+          "ADMINISTRADOR, OPERADOR_OPERACIONES, PROMOTOR u otro rol autorizado."
+        ],
+        [
+          "activo",
+          "INTEGER",
+          "NOT NULL DEFAULT 1",
+          "1 activo; 0 inactivo."
+        ]
+      ]
+    },
+    {
+      "name": "CLIENTES",
+      "description": "Registro permanente de clientes confirmados.",
+      "fields": [
+        [
+          "cliente_id",
+          "INTEGER",
+          "PK",
+          "Identificador interno."
+        ],
+        [
+          "codigo_cliente",
+          "TEXT",
+          "NOT NULL UNIQUE",
+          "Código propio, único y permanente de Green Gold."
+        ],
+        [
+          "nombre",
+          "TEXT",
+          "NOT NULL",
+          "Nombre confirmado del cliente."
+        ],
+        [
+          "telefono",
+          "TEXT",
+          "NULL",
+          "Teléfono de contacto."
+        ],
+        [
+          "direccion_predeterminada",
+          "TEXT",
+          "NULL",
+          "Dirección habitual."
+        ],
+        [
+          "notas",
+          "TEXT",
+          "NULL",
+          "Observaciones de la ficha."
+        ],
+        [
+          "activo",
+          "INTEGER",
+          "NOT NULL DEFAULT 1",
+          "1 activo; 0 inactivo."
+        ]
+      ]
+    },
+    {
+      "name": "PROVEEDORES",
+      "description": "Maestro de proveedores que exclusivamente suministran productos aliados.",
+      "fields": [
+        [
+          "proveedor_id",
+          "INTEGER",
+          "PK",
+          "Identificador interno."
+        ],
+        [
+          "nombre",
+          "TEXT",
+          "NOT NULL",
+          "Nombre comercial o razón social."
+        ],
+        [
+          "identificacion",
+          "TEXT",
+          "NULL UNIQUE",
+          "Identificación fiscal, si aplica."
+        ],
+        [
+          "telefono",
+          "TEXT",
+          "NULL",
+          "Contacto."
+        ],
+        [
+          "direccion",
+          "TEXT",
+          "NULL",
+          "Dirección."
+        ],
+        [
+          "notas",
+          "TEXT",
+          "NULL",
+          "Observaciones."
+        ],
+        [
+          "activo",
+          "INTEGER",
+          "NOT NULL DEFAULT 1",
+          "1 activo; 0 inactivo."
+        ]
+      ]
+    },
+    {
+      "name": "FAMILIAS_PRODUCTO",
+      "description": "Agrupa SKU relacionados por naturaleza u origen comercial; no comparte inventario ni condiciones automáticamente.",
+      "fields": [
+        [
+          "familia_id",
+          "INTEGER",
+          "PK",
+          "Identificador interno."
+        ],
+        [
+          "codigo_familia",
+          "TEXT",
+          "NOT NULL UNIQUE",
+          "Código interno opcional de familia."
+        ],
+        [
+          "nombre",
+          "TEXT",
+          "NOT NULL",
+          "Nombre de familia."
+        ],
+        [
+          "descripcion",
+          "TEXT",
+          "NULL",
+          "Descripción general."
+        ],
+        [
+          "activo",
+          "INTEGER",
+          "NOT NULL DEFAULT 1",
+          "1 activa; 0 inactiva."
+        ]
+      ]
+    },
+    {
+      "name": "PRODUCTOS",
+      "description": "Catálogo de presentaciones comerciales; cada fila representa un SKU único con inventario propio.",
+      "fields": [
+        [
+          "producto_id",
+          "INTEGER",
+          "PK",
+          "Identificador interno del SKU."
+        ],
+        [
+          "sku",
+          "TEXT",
+          "NOT NULL UNIQUE",
+          "SKU único, obligatorio y permanente, asignado por Green Gold."
+        ],
+        [
+          "familia_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Cada SKU pertenece a una sola familia."
+        ],
+        [
+          "tipo_producto",
+          "TEXT",
+          "NOT NULL CHECK",
+          "PROPIO o ALIADO."
+        ],
+        [
+          "nombre_comercial",
+          "TEXT",
+          "NOT NULL",
+          "Nombre comercial de esta presentación/SKU."
+        ],
+        [
+          "descripcion",
+          "TEXT",
+          "NULL",
+          "Descripción específica del SKU."
+        ],
+        [
+          "unidad_inventario",
+          "TEXT",
+          "NOT NULL",
+          "Unidad en que se controla la existencia de este SKU."
+        ],
+        [
+          "cantidad_minima",
+          "NUMERIC",
+          "NULL",
+          "Mínimo comercial de este SKU; no modifica lo solicitado."
+        ],
+        [
+          "activo",
+          "INTEGER",
+          "NOT NULL DEFAULT 1",
+          "1 activo; 0 inactivo."
+        ]
+      ]
+    },
+    {
+      "name": "MODALIDADES_VENTA",
+      "description": "Opciones de unidad/modalidad disponibles al vender un SKU. No implica equivalencias ni conversiones automáticas.",
+      "fields": [
+        [
+          "modalidad_id",
+          "INTEGER",
+          "PK",
+          "Identificador interno."
+        ],
+        [
+          "producto_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "SKU al que pertenece la modalidad."
+        ],
+        [
+          "tipo_modalidad",
+          "TEXT",
+          "NOT NULL",
+          "Tipo de modalidad."
+        ],
+        [
+          "unidad_venta",
+          "TEXT",
+          "NOT NULL",
+          "Unidad seleccionable en la venta (por ejemplo kg, g, paquete, caja, pieza)."
+        ],
+        [
+          "descripcion",
+          "TEXT",
+          "NULL",
+          "Descripción visible y condiciones de la modalidad."
+        ],
+        [
+          "requiere_revision_operativa",
+          "INTEGER",
+          "NOT NULL DEFAULT 0",
+          "Marcar cuando la modalidad requiere definición operativa para afectar inventario."
+        ],
+        [
+          "activa",
+          "INTEGER",
+          "NOT NULL DEFAULT 1",
+          "Modalidad habilitada."
+        ]
+      ],
+      "constraints": [
+        "UNIQUE(producto_id, unidad_venta, tipo_modalidad)"
+      ]
+    },
+    {
+      "name": "PRODUCTO_PROVEEDOR",
+      "description": "Historial de asignación de proveedor a productos aliados. Máximo un proveedor activo por SKU aliado.",
+      "fields": [
+        [
+          "producto_proveedor_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "producto_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Debe corresponder a un PRODUCTO tipo ALIADO."
+        ],
+        [
+          "proveedor_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Proveedor asignado."
+        ],
+        [
+          "fecha_inicio",
+          "TEXT",
+          "NOT NULL",
+          "Inicio de vigencia."
+        ],
+        [
+          "fecha_fin",
+          "TEXT",
+          "NULL",
+          "Fin de vigencia; NULL mientras esté activa."
+        ],
+        [
+          "estado",
+          "TEXT",
+          "NOT NULL",
+          "ACTIVA o FINALIZADA."
+        ]
+      ],
+      "constraints": [
+        "Índice único parcial: un solo registro ACTIVA por producto_id.",
+        "Validar por lógica/trigger que PRODUCTOS.tipo_producto = ALIADO."
+      ]
+    },
+    {
+      "name": "CONDICIONES_PRECIO",
+      "description": "Precios vigentes por SKU y condición comercial, expresados en COP.",
+      "fields": [
+        [
+          "condicion_precio_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "producto_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "SKU al que aplica."
+        ],
+        [
+          "tipo_condicion",
+          "TEXT",
+          "NOT NULL",
+          "MAYORISTA, PUBLICO o COMBO."
+        ],
+        [
+          "precio_unitario_cop",
+          "INTEGER",
+          "NOT NULL",
+          "Precio en unidad monetaria menor definida para COP; precisión/escala pendiente."
+        ],
+        [
+          "vigente_desde",
+          "TEXT",
+          "NOT NULL",
+          "Inicio de vigencia."
+        ],
+        [
+          "vigente_hasta",
+          "TEXT",
+          "NULL",
+          "Fin de vigencia."
+        ],
+        [
+          "activo",
+          "INTEGER",
+          "NOT NULL DEFAULT 1",
+          "Estado de la condición."
+        ]
+      ]
+    },
+    {
+      "name": "REGLAS_DESCUENTO",
+      "description": "Configuración de descuentos por SKU y modalidad; cada porcentaje y condición es modificable.",
+      "fields": [
+        [
+          "regla_descuento_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "producto_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "SKU al que aplica."
+        ],
+        [
+          "tipo_descuento",
+          "TEXT",
+          "NOT NULL",
+          "ETIQUETA_EMPAQUE, PIEZA_COMPLETA o VOLUMEN."
+        ],
+        [
+          "habilitado",
+          "INTEGER",
+          "NOT NULL DEFAULT 0",
+          "Activa o desactiva esta regla para el SKU."
+        ],
+        [
+          "porcentaje",
+          "NUMERIC",
+          "NOT NULL DEFAULT 0",
+          "Porcentaje modificable por usuario autorizado."
+        ],
+        [
+          "cantidad_minima",
+          "NUMERIC",
+          "NULL",
+          "Umbral de volumen propio de este SKU; aplica cuando tipo_descuento=VOLUMEN."
+        ],
+        [
+          "condiciones",
+          "TEXT",
+          "NULL",
+          "Criterios de elegibilidad."
+        ],
+        [
+          "vigente_desde",
+          "TEXT",
+          "NULL",
+          "Inicio de vigencia."
+        ],
+        [
+          "vigente_hasta",
+          "TEXT",
+          "NULL",
+          "Fin de vigencia."
+        ]
+      ],
+      "constraints": [
+        "UNIQUE(producto_id, tipo_descuento)",
+        "La suma directa de descuentos aplicables por línea no puede superar 8%."
+      ]
+    },
+    {
+      "name": "REGLAS_COMBO",
+      "description": "Reglas para precio asociado de productos aliados cuando se venden junto con productos propios Green Gold definidos como combo.",
+      "fields": [
+        [
+          "regla_combo_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "producto_aliado_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "SKU aliado al que se le aplica precio de combo."
+        ],
+        [
+          "nombre_combo",
+          "TEXT",
+          "NOT NULL",
+          "Nombre o código del combo."
+        ],
+        [
+          "precio_combo_cop",
+          "INTEGER",
+          "NOT NULL",
+          "Precio asociado del SKU aliado bajo este combo."
+        ],
+        [
+          "vigente_desde",
+          "TEXT",
+          "NOT NULL",
+          "Inicio de vigencia."
+        ],
+        [
+          "vigente_hasta",
+          "TEXT",
+          "NULL",
+          "Fin de vigencia."
+        ],
+        [
+          "activo",
+          "INTEGER",
+          "NOT NULL DEFAULT 1",
+          "Estado."
+        ]
+      ]
+    },
+    {
+      "name": "DETALLE_COMBO",
+      "description": "Composición configurable de cada combo; no se inventan componentes ni cantidades.",
+      "fields": [
+        [
+          "detalle_combo_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "regla_combo_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Regla de combo."
+        ],
+        [
+          "producto_propio_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "SKU propio Green Gold requerido."
+        ],
+        [
+          "cantidad_minima",
+          "NUMERIC",
+          "NOT NULL",
+          "Cantidad mínima requerida de ese SKU para cumplir el combo."
+        ]
+      ],
+      "constraints": [
+        "Validar que producto_propio_id corresponda a un SKU tipo PROPIO.",
+        "Los componentes y cantidades se completarán cuando Green Gold los defina."
+      ]
+    },
+    {
+      "name": "ALMACENES",
+      "description": "Maestro de almacenes; inicialmente se utilizará uno.",
+      "fields": [
+        [
+          "almacen_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "nombre",
+          "TEXT",
+          "NOT NULL UNIQUE",
+          "Nombre del almacén."
+        ],
+        [
+          "activo",
+          "INTEGER",
+          "NOT NULL DEFAULT 1",
+          "Estado."
+        ]
+      ]
+    },
+    {
+      "name": "PEDIDOS",
+      "description": "Cabecera del pedido; cliente_id puede ser NULL hasta confirmar la identidad del cliente.",
+      "fields": [
+        [
+          "pedido_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "codigo_pedido",
+          "TEXT",
+          "NOT NULL UNIQUE",
+          "Código visible."
+        ],
+        [
+          "promotor_codigo",
+          "TEXT",
+          "NOT NULL",
+          "Código del promotor que originó el pedido."
+        ],
+        [
+          "cliente_id",
+          "INTEGER",
+          "NULL FK",
+          "Se asigna cuando el cliente está confirmado."
+        ],
+        [
+          "cliente_nombre_snapshot",
+          "TEXT",
+          "NULL",
+          "Nombre recibido originalmente, incluso si el cliente no está identificado."
+        ],
+        [
+          "cliente_telefono_snapshot",
+          "TEXT",
+          "NULL",
+          "Teléfono recibido originalmente."
+        ],
+        [
+          "fecha_pedido",
+          "TEXT",
+          "NOT NULL",
+          "Fecha de registro."
+        ],
+        [
+          "fecha_entrega",
+          "TEXT",
+          "NULL",
+          "Fecha solicitada."
+        ],
+        [
+          "hora_entrega",
+          "TEXT",
+          "NULL",
+          "Hora solicitada."
+        ],
+        [
+          "direccion_entrega_snapshot",
+          "TEXT",
+          "NULL",
+          "Dirección para este pedido."
+        ],
+        [
+          "modalidad_entrega",
+          "TEXT",
+          "NULL",
+          "Entrega o retiro, según catálogo de negocio."
+        ],
+        [
+          "metodo_pago_preferido",
+          "TEXT",
+          "NULL",
+          "Preferencia informada; no equivale a pago recibido."
+        ],
+        [
+          "estado",
+          "TEXT",
+          "NOT NULL",
+          "Estado del pedido."
+        ],
+        [
+          "notas",
+          "TEXT",
+          "NULL",
+          "Observaciones del pedido."
+        ],
+        [
+          "ambiguedades",
+          "TEXT",
+          "NULL",
+          "Ambigüedades detectadas."
+        ],
+        [
+          "faltantes",
+          "TEXT",
+          "NULL",
+          "Datos pendientes."
+        ]
+      ]
+    },
+    {
+      "name": "DETALLE_PEDIDO",
+      "description": "Líneas de pedido; conserva datos solicitados y snapshots económicos al confirmar.",
+      "fields": [
+        [
+          "detalle_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "pedido_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Pedido."
+        ],
+        [
+          "producto_id",
+          "INTEGER",
+          "NULL FK",
+          "SKU identificado; NULL si aún no se ha identificado."
+        ],
+        [
+          "producto_nombre_snapshot",
+          "TEXT",
+          "NOT NULL",
+          "Nombre del producto recibido."
+        ],
+        [
+          "sku_snapshot",
+          "TEXT",
+          "NULL",
+          "SKU reconocido al confirmar; nunca inventado por Gemini."
+        ],
+        [
+          "modalidad_id",
+          "INTEGER",
+          "NULL FK",
+          "Modalidad seleccionada para la venta."
+        ],
+        [
+          "cantidad_solicitada",
+          "NUMERIC",
+          "NOT NULL",
+          "Cantidad solicitada, sin alteración automática."
+        ],
+        [
+          "unidad_solicitada",
+          "TEXT",
+          "NULL",
+          "Unidad expresada por el cliente/promotor."
+        ],
+        [
+          "cantidad_aprobada_inventario",
+          "NUMERIC",
+          "NULL",
+          "Cantidad aprobada expresada en unidad de inventario, si puede determinarse."
+        ],
+        [
+          "precio_unitario_original_cop",
+          "INTEGER",
+          "NULL",
+          "Snapshot del precio antes de descuentos."
+        ],
+        [
+          "descuento_etiqueta_pct",
+          "NUMERIC",
+          "NOT NULL DEFAULT 0",
+          "Snapshot descuento etiqueta/empaque."
+        ],
+        [
+          "descuento_pieza_pct",
+          "NUMERIC",
+          "NOT NULL DEFAULT 0",
+          "Snapshot descuento pieza completa."
+        ],
+        [
+          "descuento_volumen_pct",
+          "NUMERIC",
+          "NOT NULL DEFAULT 0",
+          "Snapshot descuento volumen."
+        ],
+        [
+          "descuento_total_pct",
+          "NUMERIC",
+          "NULL",
+          "Suma directa, máximo 8%."
+        ],
+        [
+          "precio_unitario_final_cop",
+          "INTEGER",
+          "NULL",
+          "Precio final por unidad comercial aplicable."
+        ],
+        [
+          "subtotal_cop",
+          "INTEGER",
+          "NULL",
+          "Subtotal histórico de la línea."
+        ],
+        [
+          "condicion_precio_id",
+          "INTEGER",
+          "NULL FK",
+          "Condición de precio aplicada."
+        ],
+        [
+          "regla_combo_id",
+          "INTEGER",
+          "NULL FK",
+          "Combo aplicado, si corresponde."
+        ],
+        [
+          "notas",
+          "TEXT",
+          "NULL",
+          "Notas originales y aclaraciones."
+        ]
+      ]
+    },
+    {
+      "name": "EXCEPCIONES_PEDIDO",
+      "description": "Autorizaciones por debajo de mínimo, falta de inventario u otras excepciones.",
+      "fields": [
+        [
+          "excepcion_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "pedido_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Pedido relacionado."
+        ],
+        [
+          "detalle_id",
+          "INTEGER",
+          "NULL FK",
+          "Línea relacionada, si aplica."
+        ],
+        [
+          "tipo_excepcion",
+          "TEXT",
+          "NOT NULL",
+          "Tipo."
+        ],
+        [
+          "cantidad_solicitada",
+          "NUMERIC",
+          "NULL",
+          "Cantidad original solicitada."
+        ],
+        [
+          "cantidad_disponible",
+          "NUMERIC",
+          "NULL",
+          "Cantidad disponible al evaluar."
+        ],
+        [
+          "cantidad_autorizada",
+          "NUMERIC",
+          "NULL",
+          "Cantidad excepcional autorizada."
+        ],
+        [
+          "cantidad_faltante",
+          "NUMERIC",
+          "NULL",
+          "Cantidad pendiente de reposición, si aplica."
+        ],
+        [
+          "motivo",
+          "TEXT",
+          "NOT NULL",
+          "Justificación."
+        ],
+        [
+          "autorizado_por_usuario_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Debe tener rol ADMINISTRADOR u OPERADOR_OPERACIONES."
+        ],
+        [
+          "fecha_autorizacion",
+          "TEXT",
+          "NOT NULL",
+          "Fecha/hora."
+        ]
+      ]
+    },
+    {
+      "name": "INVENTARIO",
+      "description": "Saldo físico y reservado por SKU y almacén. Clave primaria compuesta.",
+      "fields": [
+        [
+          "producto_id",
+          "INTEGER",
+          "PK/FK",
+          "Parte 1 de PK compuesta; SKU."
+        ],
+        [
+          "almacen_id",
+          "INTEGER",
+          "PK/FK",
+          "Parte 2 de PK compuesta; almacén."
+        ],
+        [
+          "existencia_fisica",
+          "NUMERIC",
+          "NOT NULL DEFAULT 0",
+          "Existencia física realmente presente."
+        ],
+        [
+          "cantidad_reservada",
+          "NUMERIC",
+          "NOT NULL DEFAULT 0",
+          "Parte de la existencia física comprometida para pedidos aprobados."
+        ]
+      ],
+      "constraints": [
+        "PRIMARY KEY(producto_id, almacen_id)",
+        "CHECK(existencia_fisica >= 0)",
+        "CHECK(cantidad_reservada >= 0 AND cantidad_reservada <= existencia_fisica)",
+        "Disponible = existencia_fisica - cantidad_reservada.",
+        "El faltante pendiente se calcula desde COMPROMISOS_INVENTARIO; no se duplica como saldo independiente."
+      ]
+    },
+    {
+      "name": "COMPROMISOS_INVENTARIO",
+      "description": "Compromiso por línea de pedido: porción reservada y porción pendiente de reposición.",
+      "fields": [
+        [
+          "compromiso_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "detalle_id",
+          "INTEGER",
+          "NOT NULL UNIQUE FK",
+          "Una fila de compromiso por línea de pedido."
+        ],
+        [
+          "producto_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "SKU."
+        ],
+        [
+          "almacen_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Almacén asignado."
+        ],
+        [
+          "cantidad_aprobada",
+          "NUMERIC",
+          "NOT NULL",
+          "Cantidad aprobada en unidad de inventario."
+        ],
+        [
+          "cantidad_reservada",
+          "NUMERIC",
+          "NOT NULL DEFAULT 0",
+          "Cantidad actualmente reservada físicamente."
+        ],
+        [
+          "cantidad_pendiente_reposicion",
+          "NUMERIC",
+          "NOT NULL DEFAULT 0",
+          "Cantidad autorizada aún no cubierta por existencia física."
+        ],
+        [
+          "cantidad_despachada",
+          "NUMERIC",
+          "NOT NULL DEFAULT 0",
+          "Cantidad despachada."
+        ],
+        [
+          "estado",
+          "TEXT",
+          "NOT NULL",
+          "ACTIVO, CUMPLIDO o CANCELADO."
+        ]
+      ],
+      "constraints": [
+        "UNIQUE(detalle_id)",
+        "cantidad_aprobada = cantidad_reservada + cantidad_pendiente_reposicion + cantidad_despachada, salvo ajustes/cancelación documentados."
+      ]
+    },
+    {
+      "name": "MOVIMIENTOS_INVENTARIO",
+      "description": "Libro append-only de entradas, reservas, liberaciones, reposiciones asignadas y despachos.",
+      "fields": [
+        [
+          "movimiento_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "producto_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "SKU."
+        ],
+        [
+          "almacen_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Almacén."
+        ],
+        [
+          "pedido_id",
+          "INTEGER",
+          "NULL FK",
+          "Pedido relacionado."
+        ],
+        [
+          "compromiso_id",
+          "INTEGER",
+          "NULL FK",
+          "Compromiso relacionado."
+        ],
+        [
+          "tipo_movimiento",
+          "TEXT",
+          "NOT NULL",
+          "Tipo de movimiento."
+        ],
+        [
+          "cantidad",
+          "NUMERIC",
+          "NOT NULL",
+          "Cantidad del movimiento en unidad de inventario."
+        ],
+        [
+          "fisico_anterior",
+          "NUMERIC",
+          "NOT NULL",
+          "Saldo físico previo."
+        ],
+        [
+          "fisico_resultante",
+          "NUMERIC",
+          "NOT NULL",
+          "Saldo físico posterior."
+        ],
+        [
+          "reservado_anterior",
+          "NUMERIC",
+          "NOT NULL",
+          "Saldo reservado previo."
+        ],
+        [
+          "reservado_resultante",
+          "NUMERIC",
+          "NOT NULL",
+          "Saldo reservado posterior."
+        ],
+        [
+          "nota",
+          "TEXT",
+          "NULL",
+          "Motivo y referencia."
+        ],
+        [
+          "usuario_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Usuario que ejecutó/registró."
+        ],
+        [
+          "fecha_hora",
+          "TEXT",
+          "NOT NULL",
+          "Marca temporal."
+        ]
+      ]
+    },
+    {
+      "name": "TASAS_CAMBIO",
+      "description": "Tasas ingresadas manualmente para convertir pagos USD/VES a COP.",
+      "fields": [
+        [
+          "tasa_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "moneda_origen",
+          "TEXT",
+          "NOT NULL",
+          "USD o VES."
+        ],
+        [
+          "moneda_destino",
+          "TEXT",
+          "NOT NULL DEFAULT 'COP'",
+          "Moneda base."
+        ],
+        [
+          "valor_tasa",
+          "TEXT",
+          "NOT NULL",
+          "Valor decimal exacto como texto; escala y convención pendientes."
+        ],
+        [
+          "vigente_desde",
+          "TEXT",
+          "NOT NULL",
+          "Fecha/hora de vigencia."
+        ],
+        [
+          "registrado_por_usuario_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Usuario que ingresó la tasa."
+        ],
+        [
+          "nota",
+          "TEXT",
+          "NULL",
+          "Fuente/observación manual."
+        ]
+      ]
+    },
+    {
+      "name": "PAGOS",
+      "description": "Pagos parciales o múltiples en COP, USD o VES, con tasa histórica aplicada.",
+      "fields": [
+        [
+          "pago_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "pedido_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Pedido."
+        ],
+        [
+          "moneda",
+          "TEXT",
+          "NOT NULL",
+          "COP, USD o VES."
+        ],
+        [
+          "monto_recibido",
+          "INTEGER",
+          "NOT NULL",
+          "Importe en unidad monetaria menor; precisión pendiente."
+        ],
+        [
+          "tasa_id",
+          "INTEGER",
+          "NULL FK",
+          "Tasa usada para USD/VES; NULL para COP."
+        ],
+        [
+          "tasa_aplicada_snapshot",
+          "TEXT",
+          "NOT NULL",
+          "Tasa exacta aplicada; para COP usar factor 1."
+        ],
+        [
+          "equivalente_cop",
+          "INTEGER",
+          "NOT NULL",
+          "Equivalente histórico en COP."
+        ],
+        [
+          "fecha_hora_pago",
+          "TEXT",
+          "NOT NULL",
+          "Fecha/hora de recepción."
+        ],
+        [
+          "registrado_por_usuario_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Usuario que registró."
+        ],
+        [
+          "referencia",
+          "TEXT",
+          "NULL",
+          "Referencia de transferencia/recibo."
+        ]
+      ]
+    },
+    {
+      "name": "HISTORIAL",
+      "description": "Registro append-only de acciones relevantes y auditoría.",
+      "fields": [
+        [
+          "historial_id",
+          "INTEGER",
+          "PK",
+          "Identificador."
+        ],
+        [
+          "entidad",
+          "TEXT",
+          "NOT NULL",
+          "Entidad afectada."
+        ],
+        [
+          "entidad_id",
+          "INTEGER",
+          "NOT NULL",
+          "Identificador del registro afectado."
+        ],
+        [
+          "accion",
+          "TEXT",
+          "NOT NULL",
+          "Acción realizada."
+        ],
+        [
+          "valor_anterior",
+          "TEXT",
+          "NULL",
+          "Resumen anterior."
+        ],
+        [
+          "valor_nuevo",
+          "TEXT",
+          "NULL",
+          "Resumen nuevo."
+        ],
+        [
+          "nota",
+          "TEXT",
+          "NULL",
+          "Motivo o contexto."
+        ],
+        [
+          "usuario_id",
+          "INTEGER",
+          "NOT NULL FK",
+          "Usuario responsable."
+        ],
+        [
+          "fecha_hora",
+          "TEXT",
+          "NOT NULL",
+          "Marca temporal."
+        ]
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "from": "FAMILIAS_PRODUCTO",
+      "to": "PRODUCTOS",
+      "cardinality": "1:N",
+      "description": "Una familia agrupa uno o varios SKU; cada SKU pertenece a una sola familia."
+    },
+    {
+      "from": "PRODUCTOS",
+      "to": "MODALIDADES_VENTA",
+      "cardinality": "1:N",
+      "description": "Cada SKU puede ofrecer varias modalidades/unidades de venta."
+    },
+    {
+      "from": "PRODUCTOS",
+      "to": "PRODUCTO_PROVEEDOR",
+      "cardinality": "1:N",
+      "description": "Solo para SKU aliados; historial de asignaciones."
+    },
+    {
+      "from": "PROVEEDORES",
+      "to": "PRODUCTO_PROVEEDOR",
+      "cardinality": "1:N",
+      "description": "Un proveedor puede suministrar varios SKU aliados."
+    },
+    {
+      "from": "CLIENTES",
+      "to": "PEDIDOS",
+      "cardinality": "1:N opcional desde PEDIDOS",
+      "description": "Un cliente confirmado tiene varios pedidos; PEDIDOS.cliente_id puede ser NULL hasta confirmar."
+    },
+    {
+      "from": "PEDIDOS",
+      "to": "DETALLE_PEDIDO",
+      "cardinality": "1:N",
+      "description": "Un pedido contiene una o varias líneas."
+    },
+    {
+      "from": "PRODUCTOS",
+      "to": "DETALLE_PEDIDO",
+      "cardinality": "1:N opcional",
+      "description": "Una línea puede quedar sin SKU identificado durante revisión."
+    },
+    {
+      "from": "PRODUCTOS",
+      "to": "INVENTARIO",
+      "cardinality": "1:N",
+      "description": "Un SKU puede tener saldo por almacén; inicialmente se opera con un almacén."
+    },
+    {
+      "from": "ALMACENES",
+      "to": "INVENTARIO",
+      "cardinality": "1:N",
+      "description": "Un almacén contiene saldo para muchos SKU."
+    },
+    {
+      "from": "DETALLE_PEDIDO",
+      "to": "COMPROMISOS_INVENTARIO",
+      "cardinality": "1:0..1",
+      "description": "Una línea aprobada tiene como máximo un compromiso activo/registrado."
+    },
+    {
+      "from": "PEDIDOS",
+      "to": "EXCEPCIONES_PEDIDO",
+      "cardinality": "1:N",
+      "description": "Un pedido puede tener varias excepciones."
+    },
+    {
+      "from": "PRODUCTOS",
+      "to": "CONDICIONES_PRECIO",
+      "cardinality": "1:N",
+      "description": "Historial de precios por SKU."
+    },
+    {
+      "from": "PRODUCTOS",
+      "to": "REGLAS_DESCUENTO",
+      "cardinality": "1:N",
+      "description": "Reglas de descuento configurables por SKU."
+    },
+    {
+      "from": "PRODUCTOS",
+      "to": "REGLAS_COMBO",
+      "cardinality": "1:N",
+      "description": "Un SKU aliado puede tener reglas de precio combo."
+    },
+    {
+      "from": "REGLAS_COMBO",
+      "to": "DETALLE_COMBO",
+      "cardinality": "1:N",
+      "description": "Cada regla define los SKU propios y cantidades mínimas que habilitan el combo."
+    },
+    {
+      "from": "PEDIDOS",
+      "to": "PAGOS",
+      "cardinality": "1:N",
+      "description": "Un pedido puede recibir pagos parciales y en distintas monedas."
+    },
+    {
+      "from": "PEDIDOS",
+      "to": "MOVIMIENTOS_INVENTARIO",
+      "cardinality": "1:N opcional",
+      "description": "Movimientos asociados al ciclo del pedido."
+    },
+    {
+      "from": "USUARIOS",
+      "to": "HISTORIAL",
+      "cardinality": "1:N",
+      "description": "Cada acción auditada identifica al usuario."
+    }
+  ],
+  "business_rules": [
+    "Cada cliente confirmado tiene ficha permanente y codigo_cliente único. Un pedido puede tener cliente_id NULL hasta confirmar; los datos originales se conservan en snapshots.",
+    "PROVEEDORES solo suministra productos aliados; no se usa para materias primas ni insumos de fabricación.",
+    "Cada producto/SKU es único, permanente y asignado por Green Gold; aplica tanto a productos propios como aliados.",
+    "Cada SKU pertenece a una sola familia; una familia puede contener varios SKU. La familia no comparte inventario ni condiciones automáticamente.",
+    "Cada SKU tiene inventario independiente, unidad de inventario propia y modalidades de venta configurables.",
+    "Las modalidades/unidades se ofrecen como opciones al vender; no se fuerzan equivalencias ni conversiones automáticas entre modalidad de venta y unidad de inventario.",
+    "Si una modalidad seleccionada no permite determinar de forma segura la cantidad en unidad de inventario, la línea requiere revisión operativa antes de comprometer inventario. La aclaración se registra en observaciones del empleado de operaciones.",
+    "No se registra una entidad ni proceso de transformación productiva en este modelo. Las observaciones operativas pueden describir el procesamiento realizado; no se generan movimientos automáticos entre SKU por transformación.",
+    "Un producto aliado tiene como máximo un proveedor activo a la vez; los cambios conservan el historial. Un producto propio no puede tener asignación en PRODUCTO_PROVEEDOR.",
+    "Descuentos etiqueta/empaque, pieza completa y volumen son configurables por SKU, se suman directamente por línea y no superan 8%. Umbrales de volumen son propios de cada SKU.",
+    "El precio asociado de un SKU aliado aplica solo cuando se cumple un combo explícito con SKU propios Green Gold y cantidades mínimas configuradas; en venta independiente aplica precio público.",
+    "Los pedidos conservan snapshots de precio, descuentos y subtotal para no cambiar con futuras actualizaciones del catálogo.",
+    "Al aprobar un pedido se reduce la disponibilidad mediante reserva. La existencia física no disminuye hasta el despacho; no se permite existencia física negativa.",
+    "Si se autoriza comprometer más que el disponible, se reserva lo existente y el remanente queda como pendiente de reposición, con excepción registrada y autorización de ADMINISTRADOR u OPERADOR_OPERACIONES.",
+    "La cantidad faltante se deriva de COMPROMISOS_INVENTARIO; no se almacena duplicada en INVENTARIO.",
+    "Al ingresar físicamente reposición, se registra ENTRADA; la asignación de esa existencia a compromisos pendientes se registra separadamente como ASIGNACION_REPOSICION.",
+    "Al cancelar un pedido aprobado se libera la reserva no despachada y se cancela el faltante pendiente mediante reverso del compromiso. No se suma existencia física porque la reserva no la había descontado.",
+    "Si ya hubo despacho, cualquier devolución requiere registro de devolución física; la cancelación no devuelve automáticamente mercancía que no haya regresado.",
+    "Tasas USD/VES se ingresan manualmente; cada pago conserva la tasa aplicada y su equivalente COP histórico.",
+    "Se permiten varios pagos parciales y pagos en monedas distintas para un mismo pedido.",
+    "Historial y movimientos de inventario son append-only; correcciones se registran con movimientos compensatorios y auditoría."
+  ],
+  "pending_decisions": [
+    "Definir catálogo controlado de unidades de inventario y unidades/modalidades de venta.",
+    "Definir el procedimiento operativo para convertir una venta en modalidad distinta a unidad de inventario cuando no exista equivalencia aprobada.",
+    "Definir si las observaciones operativas tendrán texto libre, categorías o ambas.",
+    "Definir componentes y cantidades mínimas de cada combo.",
+    "Definir precisión monetaria COP y redondeo; el modelo propone importes enteros en unidad monetaria menor.",
+    "Definir convención de tasa manual (por ejemplo, COP por 1 USD/VES) y vigencia.",
+    "Definir cuándo y quién registra la recepción física de reposición.",
+    "Definir si el mínimo de compra se evalúa por línea o por suma de líneas del mismo SKU.",
+    "Definir tratamiento de pedidos parcialmente despachados que luego se cancelen y proceso de devolución física.",
+    "Definir política para duplicados de clientes y quién puede fusionar fichas."
+  ]
+}
