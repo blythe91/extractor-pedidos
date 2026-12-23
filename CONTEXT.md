@@ -522,6 +522,8 @@ No se instaló `better-sqlite3`: la persistencia utiliza el módulo nativo `node
 - `db/conexion.js`
 - `db/esquema.js`
 - `db/migraciones.js`
+- `db/transacciones.js`
+- `db/repositorios/` (`clientes.js`, `usuarios.js`, `familias.js`, `productos.js`, `modalidades.js`, `proveedores.js`, `precios.js`, `descuentos.js`, `combos.js`, `pedidos.js`, `excepciones.js`, `inventario.js`, `pagos.js`, `tasas-cambio.js`, `historial.js`)
 - `data/cases.json`
 - `data/modelo_er_green_gold.json`
 - `test/cases.test.js`
@@ -530,6 +532,9 @@ No se instaló `better-sqlite3`: la persistencia utiliza el módulo nativo `node
 - `test/cache.test.js`
 - `test/reintentos.test.js`
 - `test/db-esquema.test.js`
+- `test/db-transacciones.test.js`
+- `test/db-repositorios-maestros.test.js`
+- `test/db-repositorios-operativos.test.js`
 - `test/extract.test.js`
 - `test/probar-prompt.js`
 - `test/probar-validar.js`
@@ -543,7 +548,10 @@ Archivos:
 - `db/conexion.js`: apertura de conexiones, `PRAGMA foreign_keys = ON`, `busy_timeout`, modo WAL e integridad.
 - `db/esquema.js`: versión del esquema `1.2.0`, las 21 entidades, DDL, restricciones, índices y triggers.
 - `db/migraciones.js`: inicialización y migraciones transaccionales.
-- `test/db-esquema.test.js`: pruebas de integridad del modelo y migraciones.
+- `db/transacciones.js`: `ejecutarTransaccion(db, fn)` síncrono con soporte de `SAVEPOINT` para anidamiento.
+- `db/repositorios/`: 15 repositorios síncronos con conexión compartida inyectada (`crearRepositorio*(db)`), sin lógica comercial ni transacciones internas.
+  - **Contrato de booleanos (`node:sqlite`):** los campos booleanos en SQLite (`activo`, `activa`, `habilitado`, `requiere_revision_operativa`) se almacenan y devuelven como `0` o `1` (`INTEGER`), por lo que el contrato de creación y actualización espera `0` o `1` (garantizando compatibilidad con `engines.node >= 22.0.0`). Los filtros de consulta en `listar(...)` admiten tanto `true`/`false` como `1`/`0`.
+- `test/db-esquema.test.js`, `test/db-transacciones.test.js`, `test/db-repositorios-maestros.test.js`, `test/db-repositorios-operativos.test.js`: pruebas de integridad del modelo, transacciones y repositorios.
 
 Configuración:
 - Ruta prevista: `data/green_gold.sqlite`.
@@ -610,7 +618,7 @@ Ritmo: dos sesiones de dos horas por semana.
 | S2 | Prompt y extracción para promotores | Extractor y set sintético | COMPLETADA |
 | S3 | Evaluación, caché y reintentos | Evaluador y pruebas | COMPLETADA |
 | S4 | Modelo de datos ampliado e implementación SQLite | Modelo ER, diccionario, DDL, migraciones y pruebas | COMPLETADA TÉCNICAMENTE |
-| S5 | Persistencia y servicios transaccionales | Pedidos guardados y consultables; transacciones e integridad | PENDIENTE |
+| S5 | Capa de persistencia SQLite (repositorios y transacciones) | 15 repositorios, transacciones y pruebas aprobadas | COMPLETADA TÉCNICAMENTE |
 | S6 | Panel Express mínimo | Prototipo usable en localhost | PENDIENTE |
 | S7 | Trazabilidad e historial operativo | Flujo con historial completo | PENDIENTE |
 | S8 | Indicadores SQL y exportación CSV | Reporte y retrospectiva | PENDIENTE |
