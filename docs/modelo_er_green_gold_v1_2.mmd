@@ -1,0 +1,189 @@
+erDiagram
+    USUARIOS {
+        int usuario_id PK
+        string nombre
+        string rol
+        boolean activo
+    }
+    CLIENTES {
+        int cliente_id PK
+        string codigo_cliente UK
+        string nombre
+        string telefono
+        boolean activo
+    }
+    PROVEEDORES {
+        int proveedor_id PK
+        string nombre
+        string identificacion UK
+        boolean activo
+    }
+    FAMILIAS_PRODUCTO {
+        int familia_id PK
+        string codigo_familia UK
+        string nombre
+        boolean activo
+    }
+    PRODUCTOS {
+        int producto_id PK
+        string sku UK
+        int familia_id FK
+        string tipo_producto
+        string nombre_comercial
+        string unidad_inventario
+        boolean activo
+    }
+    MODALIDADES_VENTA {
+        int modalidad_id PK
+        int producto_id FK
+        string tipo_modalidad
+        string unidad_venta
+        boolean activa
+    }
+    PRODUCTO_PROVEEDOR {
+        int producto_proveedor_id PK
+        int producto_id FK
+        int proveedor_id FK
+        date fecha_inicio
+        date fecha_fin
+        string estado
+    }
+    CONDICIONES_PRECIO {
+        int condicion_precio_id PK
+        int producto_id FK
+        string tipo_condicion
+        int precio_unitario_cop
+        date vigente_desde
+        date vigente_hasta
+    }
+    REGLAS_DESCUENTO {
+        int regla_descuento_id PK
+        int producto_id FK
+        string tipo_descuento
+        decimal porcentaje
+        decimal cantidad_minima
+        boolean habilitado
+    }
+    REGLAS_COMBO {
+        int regla_combo_id PK
+        int producto_aliado_id FK
+        string nombre_combo
+        int precio_combo_cop
+        boolean activo
+    }
+    DETALLE_COMBO {
+        int detalle_combo_id PK
+        int regla_combo_id FK
+        int producto_propio_id FK
+        decimal cantidad_minima
+    }
+    ALMACENES {
+        int almacen_id PK
+        string nombre UK
+        boolean activo
+    }
+    PEDIDOS {
+        int pedido_id PK
+        string codigo_pedido UK
+        string promotor_codigo
+        int cliente_id FK
+        string cliente_nombre_snapshot
+        date fecha_pedido
+        date fecha_entrega
+        string estado
+    }
+    DETALLE_PEDIDO {
+        int detalle_id PK
+        int pedido_id FK
+        int producto_id FK
+        int modalidad_id FK
+        decimal cantidad_solicitada
+        int condicion_precio_id FK
+        int regla_combo_id FK
+    }
+    EXCEPCIONES_PEDIDO {
+        int excepcion_id PK
+        int pedido_id FK
+        int detalle_id FK
+        string tipo_excepcion
+        int autorizado_por_usuario_id FK
+        datetime fecha_autorizacion
+    }
+    INVENTARIO {
+        int producto_id PK, FK
+        int almacen_id PK, FK
+        decimal existencia_fisica
+        decimal cantidad_reservada
+    }
+    COMPROMISOS_INVENTARIO {
+        int compromiso_id PK
+        int detalle_id FK, UK
+        int producto_id FK
+        int almacen_id FK
+        decimal cantidad_aprobada
+        decimal cantidad_reservada
+        decimal cantidad_pendiente_reposicion
+    }
+    MOVIMIENTOS_INVENTARIO {
+        int movimiento_id PK
+        int producto_id FK
+        int almacen_id FK
+        int pedido_id FK
+        int compromiso_id FK
+        int usuario_id FK
+        string tipo_movimiento
+    }
+    TASAS_CAMBIO {
+        int tasa_id PK
+        string moneda_origen
+        string moneda_destino
+        string valor_tasa
+        int registrado_por_usuario_id FK
+    }
+    PAGOS {
+        int pago_id PK
+        int pedido_id FK
+        string moneda
+        int monto_recibido
+        int tasa_id FK
+        int registrado_por_usuario_id FK
+    }
+    HISTORIAL {
+        int historial_id PK
+        string entidad
+        int entidad_id
+        string accion
+        int usuario_id FK
+        datetime fecha_hora
+    }
+
+    FAMILIAS_PRODUCTO ||--o{ PRODUCTOS : agrupa
+    PRODUCTOS ||--o{ MODALIDADES_VENTA : ofrece
+    PRODUCTOS ||--o{ PRODUCTO_PROVEEDOR : asignacion
+    PROVEEDORES ||--o{ PRODUCTO_PROVEEDOR : suministra
+    CLIENTES o|--o{ PEDIDOS : realiza
+    PEDIDOS ||--|{ DETALLE_PEDIDO : contiene
+    PRODUCTOS o|--o{ DETALLE_PEDIDO : identifica
+    MODALIDADES_VENTA o|--o{ DETALLE_PEDIDO : seleccionada
+    PRODUCTOS ||--o{ CONDICIONES_PRECIO : tiene
+    PRODUCTOS ||--o{ REGLAS_DESCUENTO : configura
+    PRODUCTOS ||--o{ REGLAS_COMBO : habilita
+    REGLAS_COMBO ||--|{ DETALLE_COMBO : define
+    PRODUCTOS ||--o{ DETALLE_COMBO : componente_propio
+    PRODUCTOS ||--o{ INVENTARIO : controla
+    ALMACENES ||--o{ INVENTARIO : contiene
+    DETALLE_PEDIDO ||--o| COMPROMISOS_INVENTARIO : compromete
+    PEDIDOS ||--o{ EXCEPCIONES_PEDIDO : registra
+    DETALLE_PEDIDO o|--o{ EXCEPCIONES_PEDIDO : afecta
+    PRODUCTOS ||--o{ COMPROMISOS_INVENTARIO : compromete_sku
+    ALMACENES ||--o{ COMPROMISOS_INVENTARIO : almacena
+    PRODUCTOS ||--o{ MOVIMIENTOS_INVENTARIO : mueve
+    ALMACENES ||--o{ MOVIMIENTOS_INVENTARIO : registra
+    PEDIDOS o|--o{ MOVIMIENTOS_INVENTARIO : origina
+    COMPROMISOS_INVENTARIO o|--o{ MOVIMIENTOS_INVENTARIO : referencia
+    USUARIOS ||--o{ MOVIMIENTOS_INVENTARIO : ejecuta
+    PEDIDOS ||--o{ PAGOS : recibe
+    TASAS_CAMBIO o|--o{ PAGOS : convierte
+    USUARIOS ||--o{ PAGOS : registra
+    USUARIOS ||--o{ TASAS_CAMBIO : ingresa
+    USUARIOS ||--o{ HISTORIAL : genera

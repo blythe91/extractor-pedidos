@@ -14,4 +14,17 @@ export const CONFIG = Object.freeze({
     "unidades",
     "cajas",
   ]),
+  cache: Object.freeze({
+    habilitada: true,
+    directorio: ".cache",
+  }),
+  reintentos: Object.freeze({
+    maxIntentos: 3,
+    esperaBaseMs: 1000,
+    factorExponencial: 2,
+    jitterMaxMs: 300,
+  }),
+  db: Object.freeze({
+    ruta: "data/green_gold.sqlite",
+  }),
 });

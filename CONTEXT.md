@@ -1,162 +1,746 @@
-<<<<<<< HEAD
-<<<<<<< HEAD
 # CONTEXT.md — Green Gold: Sistema Inteligente de Gestión de Pedidos
 
-> Versión 3.0 · Proyecto técnico: `extractor-pedidos` · Idioma: español · Zona horaria: America/Caracas
+> **Versión 4.0** · Proyecto técnico: `extractor-pedidos` · Idioma: español · Zona horaria: `America/Caracas`.
+>
 > Leer completo antes de proponer cambios. Las secciones están marcadas como **[IMPLEMENTADO]**, **[PROPUESTO]** o **[PENDIENTE DE DECISIÓN]**. No tratar lo propuesto como existente.
+>
+> **Estado general:** S1, S2 y S3 completadas. S4 completada técnicamente: modelo ER v1.2 implementado en SQLite mediante `node:sqlite`, con 21 entidades, migraciones, restricciones, triggers y 89 pruebas automatizadas aprobadas. No se ha realizado todavía el commit de S4.
+
+---
 
 ## 1. Propósito y naturaleza del proyecto
 
-- **Es un prototipo de aprendizaje**, no un sistema en producción. El objetivo del estudiante es aprender a construir, comprender, probar y ampliar un sistema con agentes de IA, manteniendo el control técnico.
-- Caso de uso: gestionar pedidos de Green Gold (venta de embutidos), desde el mensaje de un promotor hasta la verificación del despacho, con trazabilidad.
+- Es un **prototipo de aprendizaje**, no un sistema en producción. El objetivo del estudiante es aprender a construir, comprender, probar y ampliar un sistema con agentes de IA, manteniendo el control técnico.
+- Caso de uso: gestionar pedidos de Green Gold (venta mayorista de productos propios y productos de proveedores aliados), desde el mensaje de un promotor hasta la verificación del despacho y el registro económico, con trazabilidad.
 - Cada sesión debe dejar un entregable pequeño, probado y que el estudiante pueda explicar.
 
 ## 2. Restricciones no negociables
 
 | Restricción | Detalle |
 |---|---|
-| **Costo 0** | Solo herramientas y tiers gratuitos. No activar facturación ni planes de pago. Si un servicio pide tarjeta, detenerse y proponer alternativa gratuita |
-| **Sin despliegue** | Todo corre en `localhost`. Sin hosting ni autenticación real en esta fase |
-| **Datos sintéticos** | El tier gratuito de Gemini puede usar el contenido para mejorar productos de Google. **Nunca enviar datos reales de clientes, promotores o pedidos** |
-| **Secretos** | `.env` y `secrets/` fuera de Git. No pedir ni mostrar API keys |
-| **Dedicación** | ~4 h/semana (2 sesiones de 2 h). Preferir alcance pequeño y terminado |
-| **Cuota de Gemini** | Recurso limitado: caché de respuestas en pruebas, reintentos con espera, set de pruebas de 10–15 casos, modelo estable gratuito (evitar modelos *preview*) |
+| **Costo 0** | Solo herramientas y tiers gratuitos. No activar facturación ni planes de pago. Si un servicio pide tarjeta, detenerse y proponer alternativa gratuita. |
+| **Sin despliegue** | Todo corre en `localhost`. Sin hosting ni autenticación real en esta fase. |
+| **Datos sintéticos** | El tier gratuito de Gemini puede usar el contenido para mejorar productos de Google. Nunca enviar datos reales de clientes, promotores o pedidos. |
+| **Secretos** | `.env`, `secrets/` y `.cache/` fuera de Git. No pedir ni mostrar API keys. |
+| **Dedicación** | Aproximadamente 4 h/semana (2 sesiones de 2 h). Preferir alcance pequeño y terminado. |
+| **Cuota de Gemini** | Recurso limitado: caché de respuestas en pruebas (`.cache/`), reintentos con espera exponencial y jitter, set de pruebas sintéticas y modelo estable gratuito. Evitar modelos preview. |
 
 ## 3. Filosofía de desarrollo (vibe coding con control humano)
 
 - La IA propone y escribe; **el estudiante lee, entiende y aprueba**. No se integra código que no pueda explicarse en una frase.
 - **No modificar archivos sin autorización explícita.** Explicar cada cambio antes de implementarlo.
 - No inventar reglas comerciales. Separar lo implementado de lo propuesto y de lo pendiente.
-- Trabajar **una sesión y un entregable a la vez**; esperar confirmación antes de avanzar.
-- **No declarar terminado un módulo sin pruebas.**
+- Trabajar una sesión y un entregable a la vez; esperar confirmación antes de avanzar.
+- No declarar terminado un módulo sin pruebas.
 - Principio central: **la IA interpreta; el sistema aplica reglas y registra; las personas verifican y autorizan.**
 
-### Flujo de trabajo con VS Code + Antigravity (uso simultáneo)
+### Flujo de trabajo con VS Code + Antigravity
 
-1. Commit limpio → crear rama `sN-tema`.
-2. **Antigravity escribe** (único agente escritor). **VS Code** se usa para leer, ejecutar pruebas, revisar `git diff` y hacer commit.
+1. Partir de un estado de Git revisado. Crear o utilizar la rama de la sesión correspondiente.
+2. **Antigravity escribe** (único agente escritor). **VS Code** se usa para leer, ejecutar pruebas, revisar cambios y hacer commit.
 3. Nunca dos editores modificando el mismo archivo. Guardado automático y recarga de cambios externos activos.
 4. Un solo servidor de desarrollo activo (un puerto, una conexión de escritura a SQLite).
-5. Revisar el diff, ejecutar pruebas, commit, merge.
+5. Revisar todos los archivos modificados y sin seguimiento, ejecutar pruebas, revisar el diff, hacer commit y merge únicamente con autorización.
+6. No asumir que `git diff` incluye archivos sin seguimiento: inspeccionar también los archivos untracked.
 
 ## 4. Actores y roles
 
 | Actor | Descripción |
 |---|---|
-| **Promotor** | Solicita pedidos enviando mensajes informales **en nombre de sus clientes**. Puede aclarar información faltante |
-| **Cliente** | Comprador o destinatario del pedido. **No es necesariamente quien envía el mensaje.** En el MVP se guarda como texto |
-| **Operador** | **Un único rol**, desempeñado por N personas a la vez. No existen roles "Operador A/B/C" |
-| **Administrador** | Rol propuesto para usuarios, catálogos y supervisión. No es un rol operativo adicional |
+| **Promotor** | Solicita pedidos enviando mensajes informales en nombre de sus clientes usando código obligatorio `^PRM-\d{3,}$` al inicio del mensaje. Puede aclarar información faltante. |
+| **Cliente** | Comprador o destinatario del pedido. No es necesariamente quien envía el mensaje. Tiene un registro permanente y un código único cuando queda identificado. |
+| **Operador de operaciones** | Persona que interviene en preparación, verificación, despacho, incidencias y determinadas autorizaciones. Cada operador tiene identidad individual. |
+| **Administrador** | Rol encargado de gestionar usuarios, catálogos, reglas comerciales y autorizaciones. Puede autorizar excepciones junto con el operador de operaciones, según las reglas aprobadas. |
 
-**Rol Operador — funciones comunes:** consultar pedidos aprobados, preparar y verificar mercancía, registrar cantidades preparadas y despachadas, reportar faltantes e incidencias, consultar el historial de sus intervenciones.
+**Identificadores de rol utilizados en el modelo:**
 
-**Trazabilidad (obligatoria):** cada operador tiene identidad individual; **cada acción registra `usuario_id` (operador), fecha y hora**; el historial se conserva. No confundir identidad con rol.
+- `ADMINISTRADOR`
+- `OPERADOR_OPERACIONES`
+- `PROMOTOR`
 
-**[PENDIENTE DE DECISIÓN]** Mecanismo de identificación del promotor: respetar el que el estudiante ya definió; si no consta en el repo, preguntar. El `promotor_id` lo determina el mecanismo de identificación, **no el modelo de IA**.
+No confundir identidad individual con rol. Varios usuarios pueden compartir el mismo rol de operador.
+
+**Trazabilidad obligatoria:**
+
+- Cada operador tiene identidad individual.
+- Cada acción registra el usuario responsable, fecha y hora.
+- El historial se conserva y es de solo adición: los eventos anteriores no se sobrescriben.
+- Las excepciones autorizadas deben identificar a quien autorizó y el motivo.
 
 ## 5. Agente de IA (Gemini)
 
-- Proveedor: Google Gemini (tier gratuito), vía `@google/genai`. El modelo es configurable en `src/config.js`.
-- **Hace:** interpretar mensajes de promotores, extraer datos del pedido, señalar ambigüedades y faltantes, producir JSON estructurado.
-- **No hace:** inventar productos, cantidades o datos; confirmar inventario, despachos o pagos; cambiar estados operativos.
-- Toda salida se **valida con Zod** antes de usarse. Si no valida: reintento acotado y, si falla, marcar para revisión humana.
-- Contrato de salida **[PROPUESTO]**:
+- Proveedor: Google Gemini (tier gratuito), vía `@google/genai`.
+- El modelo es configurable en `src/config.js` (`gemini-3.5-flash-lite`).
 
-```json
-{
-  "cliente": "string",
-  "items": [{ "producto": "string", "cantidad": 0 }],
-  "fecha_entrega": "string | null",
-  "ambiguedades": ["string"],
-  "faltantes": ["string"]
-}
-```
+### Responsabilidades de Gemini
+
+- Interpretar mensajes de promotores.
+- Identificar el código del promotor.
+- Separar pedidos múltiples independientes.
+- Extraer clientes, productos, SKU cuando sean verificables, cantidades, unidades y presentaciones solicitadas.
+- Señalar ambigüedades y faltantes en JSON conforme al contrato de `SPEC.md`.
+- No inventar SKU: si no puede verificarse, devolver `null`.
+
+### Responsabilidades que NO corresponden a Gemini
+
+Gemini no debe:
+
+- Inventar productos, cantidades, SKU, precios, porcentajes de descuento ni tasas de cambio.
+- Confirmar inventario, despachos o pagos.
+- Modificar cantidades automáticamente.
+- Decidir excepciones comerciales.
+- Confirmar la elegibilidad de combos sin validación del sistema.
+- Calcular precios ni descuentos.
+- Cambiar estados operativos.
+- Generar `requiere_revision`.
+
+### Validación y reglas de negocio
+
+- Node.js valida el código de promotor (`^PRM-\d{3,}$`) antes de invocar a Gemini; si falta o es inválido, lanza `PROMOTOR_INVALIDO` sin consumir cuota.
+- Si Gemini devuelve un código de promotor distinto al extraído del mensaje original, Node.js conserva el código original, no asigna el pedido al código devuelto por Gemini, registra una ambigüedad y marca `requiere_revision: true`.
+- Toda salida se valida con Zod antes de utilizarse.
+- Node.js calcula `requiere_revision` por cada pedido.
+- Node.js valida productos, SKU, unidades, modalidades permitidas, cantidades mínimas y condiciones comerciales.
+- El motor de precios calcula precios y descuentos de manera determinista.
+- Los descuentos se calculan individualmente por línea de producto, mediante suma directa, con un máximo acumulado del 8%.
+- Las excepciones comerciales requieren autorización humana y registro en el historial.
+
+### Evaluación y confiabilidad
+
+- Se dispone de un conjunto de 15 mensajes sintéticos.
+- Existe un evaluador que compara resultados esperados con resultados obtenidos.
+- La evaluación sintética controlada alcanzó 100% de coincidencia en sus fixtures; esto no representa una medición de precisión real de Gemini.
+- Existe caché para evitar llamadas repetidas y reintentos con espera exponencial y jitter.
+- Las pruebas automatizadas no deben consumir cuota real de Gemini.
 
 ## 6. Ciclo de vida del pedido
 
-Etapas conceptuales (el MVP implementa 1–3, 5 y 6 con detalle mínimo):
+Etapas conceptuales:
 
-1. **Solicitud** (promotor) → 2. **Estructuración** (IA + Zod) → 3. **Revisión y aprobación** (personal autorizado) → 4. Operaciones e inventario *(fuera del MVP)* → 5. **Preparación** (operador) → 6. **Verificación y despacho** (uno o varios operadores, **despacho parcial permitido**) → 7. Seguimiento de entrega *(posterior)* → 8. Cierre administrativo y pagos *(posterior)*.
+1. **Solicitud:** el promotor envía el pedido.
+2. **Estructuración y validación:** Gemini interpreta; Zod y Node.js validan.
+3. **Revisión y aprobación:** personal autorizado revisa pedidos y excepciones.
+4. **Verificación comercial e inventario:** el sistema consulta productos, precios, modalidades y disponibilidad.
+5. **Preparación:** uno o varios operadores preparan mercancía.
+6. **Verificación y despacho:** uno o varios operadores registran cantidades despachadas. Se permite despacho parcial.
+7. **Seguimiento de entrega:** posterior.
+8. **Cierre administrativo y pagos:** posterior, con precios de referencia en COP y posibilidad de recibir pagos en COP, USD y VES.
 
-Reglas: aprobado ≠ despachado; despachado ≠ pagado; solicitado ≠ preparado ≠ despachado.
+Reglas fundamentales:
 
-## 7. Modelo de datos MVP **[PROPUESTO — validar con Green Gold]**
+- Aprobado no significa despachado.
+- Despachado no significa pagado.
+- Solicitado no significa preparado.
+- Preparado no significa despachado.
+- Catálogo no significa inventario.
+- Una excepción autorizada no modifica la solicitud original; queda registrada como una autorización independiente.
+- Las reservas de inventario no representan salidas físicas de mercancía.
+- La mercancía despachada solo reduce la existencia física al registrarse el movimiento correspondiente.
 
-Cuatro tablas. Mismo esquema en SQLite y, si se usa, en pestañas de Google Sheets. IDs únicos en todas.
+## 7. Modelo de datos Green Gold v1.2
 
-| Tabla | Campos clave |
-|---|---|
-| `usuarios` | `id`, `nombre`, `rol` (promotor / operador / admin), `activo` |
-| `pedidos` | `id`, `promotor_id`, `cliente`, `fecha_solicitud`, `fecha_entrega`, `estado`, clave de idempotencia |
-| `detalle_pedido` | `id`, `pedido_id`, `producto`, `cantidad_solicitada`, `cantidad_preparada`, `cantidad_despachada` |
-| `historial` | `id`, `pedido_id`, `usuario_id`, `accion`, `fecha`, `nota` — **solo se agrega, nunca se edita** |
+**[IMPLEMENTADO — esquema SQLite]**
 
-- `estado` de pedido (propuesto): `recibido`, `pendiente_revision`, `aprobado`, `rechazado`, `cancelado`.
-- Preparación y despacho se **derivan de las cantidades** y del historial; no hay máquinas de estado separadas en el MVP.
-- Despacho parcial = `cantidad_despachada` acumulada + eventos en `historial`.
-- Guardar pedido y detalle en **una sola transacción**. Evitar duplicados.
-- No guardar JSON dentro de celdas de Sheets; una fila por línea de pedido.
+El modelo ER v1.2 fue diseñado, documentado e implementado en SQLite. La fuente estructurada oficial del modelo es:
 
-## 8. Tecnología
+`data/modelo_er_green_gold.json`
 
-**[IMPLEMENTADO]** Node.js (ES Modules), `@google/genai`, `dotenv`, Zod, Git/GitHub, VS Code, Google Antigravity.
-Estructura actual: `src/config.js`, `src/gemini.js`, `src/prompt.js`, `src/extract.js`, `src/validar.js`, `test/probar-prompt.js`, `test/probar-extract.js`, `test/probar-validar.js`.
+Documentación complementaria en `docs/`:
+- Diccionario de datos y relaciones.
+- Diagrama Mermaid (`.mmd`).
+- Diagrama en PNG.
+- Diagrama en SVG.
 
-**[PROPUESTO por sesión]**
+El modelo contiene 21 entidades.
 
-| Pieza | Cuándo | Nota |
-|---|---|---|
-| `node:test` + `node:assert` | S3 | Sin dependencias |
-| Caché de llamadas a Gemini (`.cache/`, ignorado por Git) | S3 | Ahorra cuota |
-| SQLite con `better-sqlite3`, modo WAL | S5 | Fuente de verdad del MVP |
-| Express + HTML mínimo (`localhost`) | S6 | Panel con selector de operador (solo desarrollo) |
-| Mermaid | S4 | Diagrama del modelo |
-| Google Sheets (CSV primero) | S8 | Espejo y reportes |
-| Apps Script **o** AppSheet (prototipo) | S9, opcional | Elegir uno. AppSheet gratuito: solo prototipo, ≤10 usuarios (usar ≤8), nunca desplegar |
-| Looker Studio / Power BI Desktop | Posterior | Solo versiones gratuitas |
+### 7.1 Usuarios
 
-**Arquitectura:** separar lógica de negocio, almacenamiento e interfaz. **El panel es una interfaz del sistema, no el sistema.** SQLite es la fuente de verdad; Sheets/AppSheet son vistas o captura de prueba. Google Docs no es un sistema transaccional.
+`USUARIOS`
 
-## 9. Plan de trabajo (2 sesiones de 2 h por semana)
+- Identidad individual.
+- Nombre.
+- Código o identificador.
+- Rol.
+- Estado activo/inactivo.
 
-| Sesión | Sem | Enfoque | Entregable |
+Los roles utilizados en las restricciones actuales incluyen `ADMINISTRADOR`, `OPERADOR_OPERACIONES` y `PROMOTOR`.
+
+Las excepciones comerciales de inventario o cantidades mínimas solo pueden ser autorizadas por usuarios con rol `ADMINISTRADOR` u `OPERADOR_OPERACIONES`, según las restricciones actuales del esquema.
+
+### 7.2 Clientes
+
+`CLIENTES`
+
+- Cada cliente tiene un registro permanente.
+- Cada cliente tiene un código único propio.
+- Los datos de contacto y dirección se conservan en su registro.
+- Un pedido puede tener `cliente_id = NULL` mientras el cliente no esté confirmado.
+- El pedido conserva una fotografía de los datos originales del cliente para mantener trazabilidad.
+
+No crear registros duplicados de clientes sin una política de identificación y consolidación aprobada.
+
+### 7.3 Proveedores
+
+`PROVEEDORES`
+
+- Los proveedores registrados suministran exclusivamente productos aliados.
+- No se consideran proveedores de materias primas ni de insumos para productos propios en este modelo.
+- Cada SKU aliado puede tener como máximo un proveedor activo a la vez.
+- Se conserva el historial de asignaciones y cambios de proveedor mediante `PRODUCTO_PROVEEDOR`.
+
+### 7.4 Familias de productos
+
+`FAMILIAS_PRODUCTO`
+
+- Agrupan productos relacionados.
+- Una familia puede tener varios SKU.
+- Cada SKU pertenece a una sola familia.
+- Compartir familia no implica compartir inventario, precio ni modalidades de venta.
+
+### 7.5 Productos y SKU
+
+`PRODUCTOS`
+
+Cada registro representa un SKU único y permanente, asignado por Green Gold.
+
+Campos conceptuales:
+- SKU único.
+- Familia.
+- Nombre comercial.
+- Tipo de producto: `PROPIO` o `ALIADO`.
+- Unidad de inventario.
+- Cantidad mínima.
+- Estado.
+
+Reglas:
+
+- No inventar ni deducir SKU.
+- No generar SKU automáticamente a partir del nombre.
+- Cada variante comercial que necesite inventario independiente debe tener su propio SKU.
+- Los productos propios y aliados pueden pertenecer a la misma familia.
+- Cada SKU mantiene su inventario independiente.
+
+Ejemplo conceptual: panceta entera y tocineta rebanada pueden ser SKU diferentes si Green Gold así los define.
+
+### 7.6 Modalidades de venta
+
+`MODALIDADES_VENTA`
+
+- Cada SKU tiene sus propias modalidades de venta permitidas.
+- La unidad de inventario se mantiene separada de las unidades de venta.
+- No se realizan conversiones automáticas.
+- No se inventan equivalencias.
+- Si una modalidad de venta no puede convertirse de forma segura a la unidad de inventario, la línea requiere revisión operativa antes de comprometer inventario.
+- El operador puede documentar procesamiento o aclaraciones en observaciones.
+
+No existe un proceso automático de transformación de un SKU en otro. Las operaciones de procesamiento no generan movimientos automáticos entre productos.
+
+### 7.7 Condiciones de precio
+
+`CONDICIONES_PRECIO`
+
+El modelo permite registrar condiciones de precio por producto, incluyendo:
+
+- Tipo de condición: mayorista, público o combo.
+- Precio en COP.
+- Vigencia inicial.
+- Vigencia final.
+- Estado.
+
+Los cambios de precio deben conservar el historial.
+
+Los productos aliados pueden tener:
+- Precio público cuando se venden independientemente.
+- Precio asociado cuando forman parte de un combo elegible.
+
+Los precios asociados requieren una relación comercial explícita. No cualquier producto propio habilita el precio de combo.
+
+### 7.8 Reglas de descuento
+
+`REGLAS_DESCUENTO`
+
+Cada SKU puede tener tres reglas independientes:
+
+1. `ETIQUETA_EMPAQUE`
+2. `PIEZA_COMPLETA`
+3. `VOLUMEN`
+
+Cada regla permite configurar:
+- Habilitación.
+- Porcentaje.
+- Condiciones de elegibilidad.
+- Umbrales de volumen cuando corresponda.
+- Vigencia.
+
+Reglas comerciales:
+
+- Los descuentos se suman directamente.
+- Se aplican por línea de producto.
+- El máximo acumulado permitido es 8%.
+- Los porcentajes y condiciones varían por SKU.
+- No todos los productos admiten todos los descuentos.
+- El servidor valida elegibilidad y calcula los descuentos.
+- Nunca confiar en porcentajes enviados por Gemini ni por formularios.
+
+**Estado técnico:** SQLite limita cada porcentaje individual a un máximo de 8%. La suma acumulada de las tres reglas y su elegibilidad conjunta todavía deben validarse en el futuro motor de precios. La restricción individual no equivale a garantizar el límite acumulado.
+
+### 7.9 Combos
+
+`REGLAS_COMBO` y `DETALLE_COMBO`
+
+El modelo permite definir explícitamente:
+- Producto aliado.
+- Productos propios requeridos.
+- Cantidades o condiciones de elegibilidad.
+- Vigencia.
+- Estado.
+- Precio asociado mediante las condiciones de precio correspondientes.
+
+No se han inventado composiciones ni cantidades mínimas de combos.
+
+Las restricciones SQLite y triggers verifican que:
+- El producto asociado como aliado sea realmente `ALIADO`.
+- Los productos requeridos en el combo sean `PROPIO`.
+- No se pueda cambiar el tipo de un producto si queda referenciado en esas relaciones de combo.
+
+### 7.10 Almacenes e inventario
+
+`ALMACENES` e `INVENTARIO`
+
+- El modelo permite registrar uno o varios almacenes.
+- El inventario se identifica por producto y almacén.
+- La clave primaria de `INVENTARIO` es compuesta: `(producto_id, almacen_id)`.
+- Cada SKU mantiene existencia independiente.
+
+Campos principales:
+- Existencia física.
+- Cantidad reservada.
+
+Disponibilidad:
+
+`disponible = existencia_fisica - cantidad_reservada`
+
+Restricciones actuales:
+- Existencia física no negativa.
+- Cantidad reservada no negativa.
+- Cantidad reservada no superior a existencia física.
+
+No confundir existencia física, reserva, compromiso pendiente de reposición y despacho.
+
+### 7.11 Pedidos
+
+`PEDIDOS`
+
+Información general:
+- ID.
+- Cliente opcional hasta confirmar.
+- Datos originales del cliente en fotografía histórica.
+- Promotor.
+- Fecha de pedido.
+- Fecha de entrega.
+- Dirección.
+- Modalidad de entrega.
+- Método de pago.
+- Estado.
+- Notas.
+
+Los estados definitivos y sus transiciones deben validarse con Green Gold.
+
+La moneda de referencia comercial es COP. Los pagos podrán realizarse en COP, USD o VES.
+
+### 7.12 Detalle de pedido
+
+`DETALLE_PEDIDO`
+
+Cada producto del pedido tiene una línea propia.
+
+Contempla:
+- Pedido.
+- Producto y SKU.
+- Cantidad solicitada.
+- Unidad solicitada.
+- Cantidad preparada y despachada.
+- Información de modalidad y presentación.
+- Cantidad aprobada para inventario, cuando sea posible determinarla.
+- Precio unitario original en COP.
+- Descuento por etiqueta.
+- Descuento por pieza completa.
+- Descuento por volumen.
+- Porcentaje total aplicado.
+- Precio unitario final en COP.
+- Subtotal final en COP.
+- Condición de precio aplicada.
+
+**Fotografía económica histórica:**
+
+Al confirmar el pedido se deben conservar las condiciones económicas utilizadas. Los cambios posteriores en catálogo, precios o descuentos no deben modificar pedidos históricos.
+
+### 7.13 Excepciones
+
+`EXCEPCIONES_PEDIDO`
+
+Registra excepciones como:
+- Cantidad inferior al mínimo comercial.
+- Inventario insuficiente.
+- Otras excepciones autorizadas.
+
+Contempla:
+- Cantidad solicitada.
+- Cantidad disponible.
+- Cantidad autorizada.
+- Cantidad faltante.
+- Motivo.
+- Usuario que autoriza.
+- Fecha y hora.
+
+Las restricciones actuales impiden que un usuario con rol `PROMOTOR` autorice excepciones.
+
+La excepción no modifica la cantidad originalmente solicitada.
+
+### 7.14 Compromisos de inventario
+
+`COMPROMISOS_INVENTARIO`
+
+Cada línea de pedido puede tener como máximo un compromiso.
+
+Se distinguen:
+- Cantidad aprobada.
+- Cantidad reservada.
+- Cantidad pendiente de reposición.
+- Cantidad despachada.
+- Estado.
+
+Las cantidades reservadas corresponden a inventario físico. Las cantidades pendientes de reposición no son reservas físicas.
+
+La consistencia agregada entre compromisos y saldos de inventario debe garantizarse mediante el futuro servicio transaccional de inventario.
+
+### 7.15 Movimientos de inventario
+
+`MOVIMIENTOS_INVENTARIO`
+
+Registro de movimientos de inventario, entre ellos:
+- `ENTRADA`
+- `RESERVA_PEDIDO`
+- `LIBERACION_RESERVA`
+- `ASIGNACION_REPOSICION`
+- `DESPACHO`
+- `DEVOLUCION_FISICA`
+- `AJUSTE_AUTORIZADO`
+- `REVERSO_RESERVA_CANCELACION`
+
+Los movimientos son append-only: no se actualizan ni eliminan.
+
+Una reserva no reduce la existencia física. El despacho sí representa una salida física.
+
+No implementar transformaciones automáticas entre SKU.
+
+### 7.16 Tasas de cambio
+
+`TASAS_CAMBIO`
+
+- Tasas ingresadas manualmente.
+- Monedas extranjeras contempladas: USD y VES.
+- Moneda de referencia: COP.
+- Se conserva la tasa utilizada en cada pago.
+
+La convención de cotización, precisión, redondeo y vigencia todavía debe confirmarse.
+
+### 7.17 Pagos
+
+`PAGOS`
+
+El modelo permite:
+- Varios pagos por pedido.
+- Pagos parciales.
+- Pagos en distintas monedas.
+- Importe recibido.
+- Moneda.
+- Tasa de cambio aplicada.
+- Equivalente en COP.
+- Fecha y hora.
+- Referencia histórica de la tasa.
+
+No implementar cálculos monetarios definitivos hasta aprobar la precisión, el redondeo y la convención de tasas.
+
+### 7.18 Historial
+
+`HISTORIAL`
+
+Registro de solo adición.
+
+Debe registrar:
+- Usuario responsable.
+- Entidad afectada.
+- Acción.
+- Fecha y hora.
+- Nota.
+
+Los eventos anteriores no se sobrescriben ni eliminan.
+
+### 7.19 Reglas técnicas del modelo
+
+- IDs únicos.
+- Relaciones mediante claves foráneas.
+- Integridad referencial activada por conexión.
+- SKU único y permanente.
+- Inventario con clave primaria compuesta.
+- Pedido y detalle deberán guardarse en una sola transacción.
+- Evitar pedidos duplicados.
+- Los cambios económicos no deben modificar pedidos históricos.
+- No inventar conversiones entre unidades.
+- No realizar transformaciones automáticas entre SKU.
+- Mantener separados inventario físico, reservas, reposición pendiente y despacho.
+
+## 8. Tecnología y estructura del proyecto
+
+### [IMPLEMENTADO]
+
+- Node.js v26.15.0.
+- ES Modules.
+- `@google/genai`.
+- `dotenv`.
+- Zod.
+- `node:test` y `node:assert`.
+- `node:sqlite` nativo de Node.js (`DatabaseSync`).
+- Git.
+- VS Code.
+- Google Antigravity.
+- SQLite en modo WAL para bases de datos en archivo.
+
+No se instaló `better-sqlite3`: la persistencia utiliza el módulo nativo `node:sqlite`.
+
+### Estructura conocida
+
+- `src/config.js`
+- `src/gemini.js`
+- `src/prompt.js`
+- `src/extract.js`
+- `src/validar.js`
+- `src/evaluar.js`
+- `src/cache.js`
+- `src/reintentos.js`
+- `src/db/conexion.js`
+- `src/db/esquema.js`
+- `src/db/migraciones.js`
+- `data/cases.json`
+- `data/modelo_er_green_gold.json`
+- `test/cases.test.js`
+- `test/evaluar.test.js`
+- `test/integracion-evaluador.test.js`
+- `test/cache.test.js`
+- `test/reintentos.test.js`
+- `test/db-esquema.test.js`
+- `test/extract.test.js`
+- `test/probar-prompt.js`
+- `test/probar-validar.js`
+- `test/probar-extract.js`
+- `docs/` (documentación y diagramas del modelo)
+
+### 8.1 Persistencia SQLite [IMPLEMENTADO]
+
+Archivos:
+
+- `src/db/conexion.js`: apertura de conexiones, `PRAGMA foreign_keys = ON`, `busy_timeout`, modo WAL e integridad.
+- `src/db/esquema.js`: versión del esquema `1.2.0`, las 21 entidades, DDL, restricciones, índices y triggers.
+- `src/db/migraciones.js`: inicialización y migraciones transaccionales.
+- `test/db-esquema.test.js`: pruebas de integridad del modelo y migraciones.
+
+Configuración:
+- Ruta prevista: `data/green_gold.sqlite`.
+- Tabla auxiliar de control de versiones: `ESQUEMA_MIGRACIONES`.
+- Las migraciones utilizan transacciones y rollback.
+- No se sobrescriben ni eliminan datos existentes de forma destructiva.
+- Las conexiones activan claves foráneas.
+- Los archivos SQLite y auxiliares WAL/SHM están excluidos de Git mediante `.gitignore`.
+
+### 8.2 Integridad implementada en SQLite
+
+- Claves primarias y foráneas.
+- Unicidad de SKU.
+- Clave primaria compuesta de inventario.
+- Un proveedor activo como máximo por SKU aliado.
+- Restricciones para impedir proveedores en productos propios.
+- Restricciones de tipos de producto en combos.
+- Protección contra cambios de tipo que invaliden referencias de combos.
+- Restricciones de rol para autorización de excepciones.
+- Restricciones de inventario no negativo y reservas dentro de existencia física.
+- Compromiso único por línea de pedido.
+- Historial y movimientos append-only.
+- Índices de consulta.
+- Migraciones versionadas e idempotentes.
+
+### 8.3 Reglas pendientes de implementar en servicios
+
+El esquema de base de datos no constituye por sí solo toda la lógica de negocio.
+
+Quedan para futuras sesiones:
+- Motor de precios y descuentos.
+- Validación acumulada del máximo del 8%.
+- Elegibilidad y umbrales de descuentos.
+- Validación de mínimos comerciales.
+- Gestión transaccional de inventario y compromisos.
+- Reserva y liberación de inventario.
+- Despachos y movimientos físicos.
+- Conversión monetaria y redondeos.
+- Procesamiento de pagos.
+- Gestión de pedidos y sus estados.
+
+### Arquitectura prevista
+
+Separar:
+- Lógica de extracción.
+- Validaciones.
+- Motor de precios y descuentos.
+- Reglas de combos.
+- Servicio de inventario.
+- Almacenamiento.
+- Interfaz.
+
+SQLite será la fuente de verdad transaccional del MVP. Google Sheets podrá servir para administración inicial y sincronización controlada de catálogo e inventario.
+
+Google Docs no es un sistema transaccional.
+
+## 9. Plan de trabajo
+
+Ritmo: dos sesiones de dos horas por semana.
+
+| Sesión | Enfoque | Entregable | Estado |
 |---|---|---|---|
-| S1 | 1 | Entorno y `SPEC.md` v2 (promotor, cliente, Operador, Admin, ciclo mínimo) | `SPEC.md` v2 aprobado |
-| S2 | 1 | Prompt y extracción para promotores (10–15 mensajes sintéticos, casos ambiguos) | Extractor adaptado + set inicial |
-| S3 | 2 | `cases.json`, `node:test`, precisión por campo y por pedido, caché, reintentos | Informe con ≥90% de campos correctos |
-| S4 | 2 | Modelo de datos MVP (4 tablas) | Diagrama + explicación de cada módulo |
-| S5 | 3 | Persistencia en SQLite, transacciones, sin duplicados | Pedidos guardados y consultables |
-| S6 | 3 | Panel Express mínimo | Prototipo usable en `localhost` |
-| S7 | 4 | Trazabilidad: `historial` con operador, prueba con 2 operadores | Flujo con historial completo |
-| S8 | 4 | 5 indicadores SQL → CSV → Sheets | Primer reporte + retrospectiva |
-| S9 (opc.) | 5 | Interfaz sobre Sheets: Apps Script **o** AppSheet prototipo | Vista de pedidos + formulario de cantidades |
+| S1 | Entorno y SPEC inicial | SPEC aprobado | COMPLETADA |
+| S2 | Prompt y extracción para promotores | Extractor y set sintético | COMPLETADA |
+| S3 | Evaluación, caché y reintentos | Evaluador y pruebas | COMPLETADA |
+| S4 | Modelo de datos ampliado e implementación SQLite | Modelo ER, diccionario, DDL, migraciones y pruebas | COMPLETADA TÉCNICAMENTE |
+| S5 | Persistencia y servicios transaccionales | Pedidos guardados y consultables; transacciones e integridad | PENDIENTE |
+| S6 | Panel Express mínimo | Prototipo usable en localhost | PENDIENTE |
+| S7 | Trazabilidad e historial operativo | Flujo con historial completo | PENDIENTE |
+| S8 | Indicadores SQL y exportación CSV | Reporte y retrospectiva | PENDIENTE |
+| S9 (opcional) | Interfaz sobre Sheets: Apps Script o AppSheet | Vista de pedidos y formulario | PENDIENTE |
 
-**Indicadores de S8:** pedidos por promotor; pendientes de preparación; solicitado vs. despachado; acciones por operador; tiempo medio de preparación.
+### Estado de S4
 
-**Estado actual:** *(actualizar al cerrar cada sesión)*
-- [ ] S1 · [ ] S2 · [ ] S3 · [ ] S4 · [ ] S5 · [ ] S6 · [ ] S7 · [ ] S8 · [ ] S9 (opcional)
+- [x] Modelo ER v1.2 definido.
+- [x] Diccionario de datos.
+- [x] JSON estructurado del modelo en `data/modelo_er_green_gold.json`.
+- [x] Diagrama Mermaid.
+- [x] Diagrama PNG y SVG.
+- [x] 21 tablas SQLite implementadas.
+- [x] Tabla auxiliar de migraciones.
+- [x] Claves foráneas y restricciones.
+- [x] Índices y triggers.
+- [x] Protección de historial y movimientos.
+- [x] Protección de tipos de producto en combos.
+- [x] Pruebas de integridad y migraciones.
+- [x] Auditoría de implementación.
+- [x] Correcciones posteriores a auditoría.
+- [x] 89 pruebas automatizadas aprobadas.
+- [ ] Commit de S4.
+- [ ] Merge de S4 a `main`, si corresponde al flujo acordado.
 
-## 10. Fuera de alcance del MVP (backlog)
+**Estado Git al último informe:**
+- Rama actual: `S4`.
+- Modificados: `.gitignore`, `src/config.js`.
+- Eliminación registrada: `docs/modelo_er_green_gold_v1_2.json` (el JSON oficial existe en `data/modelo_er_green_gold.json`; confirmar que el traslado fue intencional).
+- Sin seguimiento: `src/db/` y `test/db-esquema.test.js`.
+- No se ha creado commit ni realizado merge.
 
-Inventario y reservas · pagos y morosidad · autenticación real · máquinas de estado completas por dimensión · despliegue · Power BI publicado · orquestación (n8n, LangGraph.js).
+Antes del commit, inspeccionar tanto archivos modificados como archivos sin seguimiento. No asumir que `git diff` muestra estos últimos.
+
+### Validación de S4
+
+Último resultado informado por Antigravity:
+
+- `npm test`: **89/89 pruebas aprobadas**.
+- 7 suites.
+- 0 fallidas.
+- 0 omitidas.
+- `node --check`: sin errores en los archivos modificados.
+- Integridad SQLite verificada mediante `PRAGMA integrity_check` y `PRAGMA foreign_key_check`.
+- Sin llamadas a Gemini durante las pruebas de SQLite.
+
+El resultado de las pruebas debe volver a verificarse antes de realizar el commit.
+
+### Indicadores previstos para S8
+
+- Pedidos por promotor.
+- Pendientes de preparación.
+- Solicitado vs. despachado.
+- Acciones por operador.
+- Tiempo medio de preparación.
+
+## 10. Fuera del alcance del MVP
+
+- Reservas automáticas avanzadas de inventario.
+- Morosidad.
+- Autenticación real.
+- Máquinas de estado completas por dimensión.
+- Despliegue.
+- Power BI publicado.
+- Orquestación con n8n o LangGraph.js.
+- Automatización completa de pagos.
+- Sincronización bidireccional avanzada de Google Sheets.
+- Producción y transformación automática entre SKU.
 
 ## 11. Criterios de calidad
 
-- No inventar información; validar toda salida de Gemini.
-- Mantener promotor ≠ cliente y un único rol Operador para N personas.
-- Identificar individualmente a quien realiza cada acción; registrar historial.
-- Distinguir aprobado / despachado / pagado, y permitir despacho parcial.
-- Proteger credenciales y datos personales; solo datos sintéticos hacia Gemini.
-- Medir antes de afirmar: precisión por campo y por pedido con casos de prueba.
+- No inventar información: productos, SKU, precios, descuentos, combos ni tasas de cambio.
+- Validar toda salida de Gemini.
+- Mantener promotor distinto de cliente.
+- Mantener identidades individuales y roles separados.
+- Identificar a quien realiza cada acción.
+- Registrar historial inmutable.
+- Distinguir aprobado, despachado y pagado.
+- Permitir despacho parcial.
+- Calcular precios y descuentos exclusivamente en el servidor.
+- No confiar en valores económicos enviados por Gemini o formularios.
+- No superar el 8% de descuento acumulado por línea de producto.
+- Mantener las condiciones económicas históricas de cada pedido.
+- Proteger credenciales y datos personales.
+- Enviar exclusivamente datos sintéticos a Gemini.
+- Medir precisión con casos de prueba antes de afirmar que el extractor funciona correctamente.
+- Mantener las reservas dentro de la existencia física.
+- No convertir unidades sin equivalencia explícita aprobada.
+- No generar movimientos automáticos entre SKU.
+- No permitir que excepciones generen inventario físico ficticio.
+- No permitir modificaciones ni eliminaciones de eventos históricos.
 
 ## 12. Decisiones pendientes con Green Gold
 
-- ¿Quién puede aprobar pedidos?
-- ¿Qué significa "despachado" y qué evidencia se requiere?
-- ¿Quién puede cancelar o corregir despachos?
-- Reglas de inventario, reserva, vencimiento y morosidad.
-- Estados definitivos (los de este documento son propuestas).
-- Almacenamiento definitivo y estrategia de BI (después del prototipo).
+### 12.1 Comerciales
+
+- Composición exacta y cantidades mínimas de los combos aliados.
+- Fuente y convención de tasas de cambio COP/USD y COP/VES.
+- Precisión y redondeo de importes monetarios.
+- Momento de fijación de la tasa para cada operación.
+- Reglas detalladas y umbrales de volumen por producto.
+- Modalidades de venta permitidas para cada SKU.
+- Porcentajes definitivos de descuento por producto.
+- Condiciones exactas de elegibilidad de los tres descuentos.
+- Política para sumar descuentos y validar el máximo del 8%.
+- Tratamiento de cantidades inferiores al mínimo comercial.
+- Tratamiento de pagos parciales y pagos en varias monedas.
+
+### 12.2 Inventario y operación
+
+- Procedimiento cuando la unidad de venta no tiene equivalencia segura con la unidad de inventario.
+- Estructura de observaciones operativas para procesamiento o aclaraciones.
+- Registro de entradas físicas y reposiciones.
+- Tratamiento de cancelaciones parciales.
+- Tratamiento de devoluciones físicas.
+- Reglas para compromisos pendientes de reposición.
+- Quién puede aprobar pedidos.
+- Quién puede autorizar excepciones comerciales y operativas.
+- Quién puede cancelar o corregir despachos.
+- Qué significa exactamente "despachado" y qué evidencia se requiere.
+- Estados definitivos de pedidos.
+
+### 12.3 Datos maestros
+
+- Procedimiento para identificar clientes duplicados.
+- Procedimiento para fusionar registros de clientes.
+- Catálogo definitivo de unidades.
+- Catálogo definitivo de modalidades de venta.
+- Catálogo inicial de productos y SKU.
+- Asignación inicial de almacenes.
 
 ## 13. Instrucciones para la IA que trabaje en este repositorio
 
@@ -168,503 +752,15 @@ Inventario y reservas · pagos y morosidad · autenticación real · máquinas d
 4. Explicar antes de implementar; pedir autorización antes de modificar archivos.
 5. Trabajar en la rama de la sesión; un entregable por vez; esperar confirmación.
 6. Entregar fragmentos o diffs, no reescrituras completas, salvo que se pidan.
-7. No convertir operadores en roles distintos. Mantener separadas IA, reglas de negocio y decisiones humanas.
+7. Mantener separadas IA, reglas de negocio y decisiones humanas.
 8. No proponer servicios de pago ni despliegues. No pedir ni mostrar API keys.
-9. **Prioridad inmediata:** cerrar S1 (`SPEC.md` v2) y completar S2 con mensajes sintéticos de promotores. No adelantar inventario, pagos ni despacho.
-=======
-=======
->>>>>>> 0be383980431f01848b21bd52ffa00a218476fea
+9. No inventar reglas comerciales ni completar decisiones pendientes por cuenta propia.
+10. Mantener el alcance de cada sesión y no adelantar implementación sin aprobación.
+11. Utilizar `node:sqlite` nativo de Node.js v26.15.0 para la persistencia existente. No sustituirlo por `better-sqlite3` sin una razón técnica justificada y autorización.
+12. No modificar el JSON oficial del modelo ni el diccionario de datos para resolver diferencias de implementación sin autorización.
+13. Mantener pruebas automatizadas con `node:test`. No consumir cuota de Gemini en pruebas ordinarias.
+14. No hacer commit, merge, cambio de rama ni operaciones destructivas sin autorización.
+15. Revisar también los archivos sin seguimiento de Git, no solo el resultado de `git diff`.
+16. No implementar conversiones de unidades, tasas, redondeos, reglas de combos ni excepciones comerciales que estén pendientes de decisión.
 
-proyecto:
-  nombre: "Green Gold - Sistema Inteligente de Gestión de Pedidos"
-  nombre_tecnico_actual: "extractor-pedidos"
-  version_contexto: "2.0"
-  idioma: "es"
-  ubicacion:
-    ciudad: "San Cristóbal"
-    estado: "Táchira"
-    pais: "Venezuela"
-    zona_horaria: "America/Caracas"
-
-  proposito:
-    principal: >
-      Construir progresivamente un sistema inteligente que gestione
-      el ciclo de vida de los pedidos de Green Gold, desde la solicitud
-      realizada por un promotor de venta hasta la verificación del
-      despacho, seguimiento de pagos y generación de información
-      para Business Intelligence.
-    alcance_actual:
-      - "Interpretación de mensajes informales."
-      - "Extracción estructurada mediante Google Gemini."
-      - "Validación de información mediante Zod."
-      - "Preparación de la arquitectura para gestión operativa."
-    alcance_futuro:
-      - "Gestión de inventario."
-      - "Gestión de operaciones."
-      - "Verificación de preparación y despacho."
-      - "Control administrativo de pagos."
-      - "Reportes operativos y gerenciales."
-      - "Integración con Power BI."
-
-  filosofia_de_desarrollo:
-    modalidad: "Vibe coding con control humano"
-    reglas:
-      - "La IA puede proponer y escribir código, pero el estudiante debe comprenderlo."
-      - "No incorporar código que el estudiante no pueda explicar."
-      - "No modificar archivos sin autorización explícita."
-      - "No inventar reglas comerciales."
-      - "Separar funcionalidades implementadas de funcionalidades propuestas."
-      - "Avanzar paso a paso y verificar cada entregable."
-      - "Priorizar seguridad, trazabilidad y consistencia de datos."
-    privacidad:
-      - "No exponer claves API."
-      - "No subir archivos .env al repositorio."
-      - "Anonimizar datos personales en casos de evaluación."
-      - "Evitar almacenar mensajes y datos personales innecesarios."
-
-  contexto_operativo:
-    origen_pedido:
-      actor: "Promotor de venta"
-      descripcion: >
-        Los pedidos son solicitados por los promotores de venta,
-        quienes envían mensajes informales al agente en nombre
-        de sus respectivos clientes.
-      aclaracion: >
-        El cliente no es necesariamente quien envía el mensaje.
-        El sistema debe distinguir al promotor del cliente.
-      identificacion_promotor: >
-        Respetar el mecanismo de identificación que el usuario
-        ya definió previamente. No asumir ni inventar otro.
-
-    entidades_humanas:
-      promotor:
-        funcion:
-          - "Solicitar pedidos."
-          - "Identificar al cliente."
-          - "Proporcionar productos, cantidades y condiciones."
-          - "Aclarar información faltante."
-      cliente:
-        funcion:
-          - "Es el comprador o destinatario del pedido."
-          - "Puede tener dirección, condiciones comerciales y pagos asociados."
-      operador:
-        cantidad: "N operadores"
-        roles_distintos: false
-        rol_unico: "Operador"
-        descripcion: >
-          Existe un único rol operativo que puede ser desempeñado
-          simultáneamente por cualquier cantidad de personas.
-          No existen roles Operador A, Operador B y Operador C.
-        funciones_comunes:
-          - "Consultar pedidos aprobados."
-          - "Consultar información operativa."
-          - "Participar en preparación de mercancía."
-          - "Verificar productos y cantidades."
-          - "Registrar cantidades preparadas."
-          - "Registrar cantidades despachadas."
-          - "Reportar faltantes e incidencias."
-          - "Confirmar las operaciones autorizadas."
-          - "Consultar historial de intervenciones."
-        trazabilidad:
-          - "Cada operador debe tener identificación individual."
-          - "Cada acción debe registrar operador_id."
-          - "Registrar fecha y hora de cada intervención."
-          - "Conservar el historial de cambios."
-          - "No confundir identidad individual con rol."
-      administrador:
-        funcion:
-          - "Administrar usuarios y permisos."
-          - "Configurar catálogos y reglas."
-          - "Supervisar información y operaciones."
-        nota: >
-          Es un rol propuesto para administración del sistema,
-          no un rol operativo adicional.
-
-  ciclo_vida_pedido:
-    etapas:
-      - numero: 1
-        nombre: "Solicitud"
-        responsable: "Promotor"
-        descripcion: "El promotor envía la solicitud del pedido."
-
-      - numero: 2
-        nombre: "Estructuración"
-        responsable: "Agente IA"
-        descripcion: >
-          Gemini interpreta el mensaje y produce información
-          estructurada. Zod valida estructura y reglas conocidas.
-        reglas:
-          - "No inventar información."
-          - "Identificar ambigüedades."
-          - "Marcar información incompleta."
-          - "Solicitar aclaraciones cuando corresponda."
-
-      - numero: 3
-        nombre: "Revisión y aprobación"
-        responsable: "Personal autorizado"
-        descripcion: >
-          Confirmar que el pedido estructurado corresponde
-          a la solicitud original antes de continuar.
-
-      - numero: 4
-        nombre: "Operaciones e inventario"
-        responsable: "Operaciones"
-        descripcion:
-          - "Consultar disponibilidad."
-          - "Identificar faltantes."
-          - "Reservar mercancía según reglas aprobadas."
-          - "Preparar la operación de despacho."
-
-      - numero: 5
-        nombre: "Preparación"
-        responsable: "Operador"
-        descripcion:
-          - "Preparar mercancía."
-          - "Verificar productos y cantidades."
-          - "Registrar diferencias e incidencias."
-
-      - numero: 6
-        nombre: "Verificación y despacho"
-        responsable: "Uno o varios operadores"
-        descripcion:
-          - "Verificar mercancía."
-          - "Registrar cantidades realmente despachadas."
-          - "Registrar responsables."
-          - "Registrar fecha y hora."
-          - "Permitir despachos parciales."
-
-      - numero: 7
-        nombre: "Seguimiento de entrega"
-        responsable: "Operaciones"
-        descripcion: >
-          Registrar entrega, incidencias, devoluciones
-          o confirmación de recepción cuando corresponda.
-
-      - numero: 8
-        nombre: "Cierre administrativo"
-        responsable: "Administración"
-        descripcion:
-          - "Actualizar pagos."
-          - "Controlar saldos pendientes."
-          - "Identificar pagos vencidos."
-          - "Cerrar el pedido según reglas comerciales."
-
-  modelo_datos_propuesto:
-    entidades:
-      - Pedidos
-      - DetallePedidos
-      - Promotores
-      - Clientes
-      - Operadores
-      - Inventario
-      - MovimientosInventario
-      - Preparaciones
-      - Despachos
-      - DetalleDespachos
-      - Pagos
-      - HistorialEstados
-      - HistorialAcciones
-
-    principios:
-      - "Un pedido puede contener varios productos."
-      - "Un pedido puede generar varios despachos."
-      - "Un pedido puede tener varios pagos."
-      - "Un pedido puede tener intervenciones de varios operadores."
-      - "Cada intervención debe conservar su responsable."
-      - "La cantidad solicitada debe distinguirse de la preparada y despachada."
-      - "Los cambios importantes deben conservar historial."
-      - "No utilizar un único estado para representar todo el ciclo."
-
-  estados_propuestos:
-    pedido:
-      - recibido
-      - pendiente_revision
-      - aprobado
-      - rechazado
-      - cancelado
-    inventario:
-      - pendiente
-      - disponible
-      - parcial
-      - insuficiente
-      - reservado
-    preparacion:
-      - no_iniciada
-      - en_proceso
-      - lista
-      - con_incidencias
-    despacho:
-      - no_iniciado
-      - parcial
-      - despachado
-      - entregado
-      - con_incidencias
-    pago:
-      - pendiente
-      - parcial
-      - pagado
-      - vencido
-      - en_revision
-
-    advertencia: >
-      Estos estados son propuestas iniciales. Deben validarse
-      con Green Gold antes de convertirse en reglas definitivas.
-
-  agente_ia:
-    proveedor: "Google Gemini"
-    responsabilidades:
-      - "Interpretar mensajes de promotores."
-      - "Extraer datos de pedidos."
-      - "Identificar información faltante."
-      - "Señalar contradicciones."
-      - "Generar JSON estructurado."
-    no_debe:
-      - "Inventar productos, cantidades o datos."
-      - "Confirmar inventario sin consultar una fuente real."
-      - "Confirmar despachos sin intervención autorizada."
-      - "Declarar pagos recibidos sin evidencia o registro."
-      - "Cambiar estados operativos sin autorización."
-    principio: >
-      La IA interpreta; el sistema aplica reglas y registra;
-      las personas verifican y autorizan.
-
-  tecnologia:
-    existente:
-      - "Node.js"
-      - "JavaScript ES Modules"
-      - "@google/genai"
-      - "dotenv"
-      - "Zod"
-      - "Git y GitHub"
-      - "VS Code"
-      - "Google Antigravity"
-    arquitectura_actual:
-      - "src/config.js"
-      - "src/gemini.js"
-      - "src/prompt.js"
-      - "src/extract.js"
-      - "src/validar.js"
-      - "test/probar-prompt.js"
-      - "test/probar-extract.js"
-      - "test/probar-validar.js"
-    interfaz_propuesta:
-      primera_opcion_a_evaluar: "Google AppSheet"
-      alternativas:
-        - "Google Apps Script con HTML Service."
-        - "Aplicación web propia con Node.js."
-      requisitos:
-        - "Acceso mediante usuario autenticado."
-        - "Identificación individual de operadores."
-        - "Un único rol Operador para N personas."
-        - "Panel de pedidos."
-        - "Formularios de verificación."
-        - "Registro de incidencias."
-        - "Historial de acciones."
-    persistencia:
-      principio: >
-        Separar la lógica de negocio de la interfaz y del almacenamiento.
-      opciones_a_evaluar:
-        - "Base de datos relacional para operaciones."
-        - "Google Sheets como prototipo o fuente inicial controlada."
-      advertencia: >
-        No tratar Google Docs como sistema transaccional.
-        Evaluar concurrencia, permisos, integridad y crecimiento
-        antes de seleccionar el almacenamiento definitivo.
-    business_intelligence:
-      destino: "Microsoft Power BI"
-      requisitos:
-        - "Datos históricos consistentes."
-        - "Fechas y estados normalizados."
-        - "Relaciones entre pedidos, productos y personas."
-        - "Historial de movimientos."
-        - "Separación entre solicitado, preparado y despachado."
-        - "Separación entre despacho y pago."
-
-  indicadores_propuestos:
-    comercial:
-      - "Pedidos por promotor."
-      - "Pedidos por cliente."
-      - "Productos y cantidades solicitadas."
-      - "Pedidos aprobados y rechazados."
-    operaciones:
-      - "Pedidos pendientes de preparación."
-      - "Disponibilidad y faltantes."
-      - "Pedidos con preparación parcial."
-      - "Tiempo de preparación."
-    despacho:
-      - "Pedidos pendientes de despacho."
-      - "Pedidos despachados."
-      - "Cantidades solicitadas frente a despachadas."
-      - "Despachos por operador."
-      - "Tiempo de despacho."
-      - "Incidencias."
-    financiero:
-      - "Pedidos pendientes de pago."
-      - "Pagos parciales."
-      - "Saldos pendientes."
-      - "Pagos vencidos."
-      - "Antigüedad de cuentas por cobrar."
-    gerencial:
-      - "Resumen diario."
-      - "Resumen semanal."
-      - "Resumen mensual."
-      - "Cumplimiento de pedidos."
-      - "Productividad por promotor."
-      - "Productividad operativa."
-      - "Retrasos e incidencias."
-
-  entrenamiento:
-    duracion_total_horas: 16
-    duracion_semanas: 4
-    sesiones: 8
-    horas_por_sesion: 2
-    enfoque: >
-      Aprendizaje progresivo mediante construcción, lectura,
-      pruebas y explicación del sistema. No asumir que el estudiante
-      conoce previamente todos los conceptos técnicos.
-
-    sesiones:
-      - id: S1
-        nombre: "Entorno y especificación"
-        objetivo: >
-          Adaptar el proyecto al nuevo origen de los pedidos
-          y definir roles, datos y reglas.
-        tareas:
-          - "Verificar entorno, Git y seguridad."
-          - "Revisar conexión con Gemini."
-          - "Actualizar SPEC.md."
-          - "Definir promotor y cliente como entidades distintas."
-          - "Definir el rol único Operador."
-          - "Preparar mensajes sintéticos de promotores."
-        entregable: "SPEC.md actualizado y aprobado."
-
-      - id: S2
-        nombre: "Prompt y extracción estructurada"
-        objetivo: >
-          Adaptar el agente para interpretar solicitudes
-          realizadas por promotores.
-        tareas:
-          - "Actualizar prompt.js."
-          - "Definir ejemplos y casos ambiguos."
-          - "Adaptar extracción y validación."
-          - "Probar entre 10 y 15 mensajes."
-        entregable: "Extractor adaptado y conjunto de pruebas inicial."
-
-      - id: S3
-        nombre: "Validación y evaluación"
-        objetivo: "Medir calidad y automatizar pruebas."
-        tareas:
-          - "Crear cases.json."
-          - "Automatizar pruebas con node:test."
-          - "Usar node:assert."
-          - "Medir precisión por campo."
-          - "Medir precisión por pedido completo."
-          - "Probar casos ambiguos y contradictorios."
-        entregable: "Suite automatizada e informe de evaluación."
-
-      - id: S4
-        nombre: "Arquitectura y modelo de datos"
-        objetivo: >
-          Comprender y diseñar la estructura necesaria
-          para gestionar el ciclo de vida.
-        tareas:
-          - "Explicar cada módulo."
-          - "Diseñar entidades y relaciones."
-          - "Definir estados independientes."
-          - "Diseñar trazabilidad de operadores."
-          - "Separar lógica, almacenamiento e interfaz."
-        entregable: "Modelo de datos y arquitectura documentados."
-
-      - id: S5
-        nombre: "Persistencia"
-        objetivo: "Aprender a guardar información de manera consistente."
-        tareas:
-          - "Evaluar almacenamiento."
-          - "Crear persistencia inicial."
-          - "Guardar pedidos y detalles."
-          - "Manejar identificadores y fechas."
-          - "Evitar duplicaciones."
-        entregable: "Pedidos almacenados y consultables."
-
-      - id: S6
-        nombre: "Interfaz de Operaciones"
-        objetivo: "Crear un primer panel de trabajo."
-        tareas:
-          - "Evaluar AppSheet."
-          - "Diseñar panel de pedidos."
-          - "Mostrar información operativa."
-          - "Crear formularios de verificación."
-          - "Identificar al operador autenticado."
-        entregable: "Prototipo de interfaz para operadores."
-
-      - id: S7
-        nombre: "Ciclo de vida y trazabilidad"
-        objetivo: "Probar operaciones y participación de N operadores."
-        tareas:
-          - "Registrar preparación."
-          - "Registrar despacho."
-          - "Permitir despachos parciales."
-          - "Registrar incidencias."
-          - "Registrar operador_id y fecha de cada acción."
-        entregable: "Flujo operativo inicial y trazabilidad."
-
-      - id: S8
-        nombre: "Indicadores y Business Intelligence"
-        objetivo: "Preparar información confiable para análisis."
-        tareas:
-          - "Diseñar indicadores."
-          - "Crear consultas y agregaciones."
-          - "Definir estructura analítica."
-          - "Preparar conexión futura con Power BI."
-          - "Medir resultados y documentar aprendizaje."
-        entregable: "Primer reporte operativo y diseño BI."
-
-  criterios_de_calidad:
-    - "No inventar información."
-    - "Validar toda salida de Gemini."
-    - "Conservar la distinción entre promotor y cliente."
-    - "Conservar un único rol Operador para N personas."
-    - "Identificar individualmente a quien realiza cada acción."
-    - "Registrar historial de estados y operaciones."
-    - "Distinguir pedido aprobado de pedido despachado."
-    - "Distinguir pedido despachado de pedido pagado."
-    - "Permitir despacho parcial."
-    - "Proteger datos personales y credenciales."
-    - "No declarar terminado un módulo sin pruebas."
-
-  restricciones_y_pendientes_de_decision:
-    - "Validar con Green Gold las reglas de inventario."
-    - "Definir reglas de reserva de mercancía."
-    - "Definir reglas de vencimiento y morosidad."
-    - "Definir quién puede aprobar pedidos."
-    - "Definir quién puede cancelar o corregir despachos."
-    - "Definir evidencia requerida para confirmar despachos."
-    - "Evaluar costos y licencias de AppSheet."
-    - "Elegir almacenamiento definitivo."
-    - "Definir estrategia de integración con Power BI."
-
-  instrucciones_para_otra_ia:
-    rol: >
-      Actuar como tutor y arquitecto de software especializado
-      en Node.js, Gemini, sistemas de pedidos, operaciones,
-      bases de datos y Business Intelligence.
-    comportamiento:
-      - "Leer el repositorio antes de proponer modificaciones."
-      - "No asumir que las funcionalidades futuras ya existen."
-      - "Respetar la arquitectura existente cuando sea adecuada."
-      - "Explicar cada cambio antes de implementarlo."
-      - "Trabajar una sesión y un entregable a la vez."
-      - "Esperar confirmación del estudiante antes de avanzar."
-      - "No modificar archivos sin autorización."
-      - "No pedir ni mostrar API keys."
-      - "No convertir operadores en roles diferentes."
-      - "Mantener separación entre IA, reglas de negocio y decisiones humanas."
-      - "Distinguir hechos, propuestas y decisiones pendientes."
-    prioridad_inmediata:
-      - "Cerrar S1 con la nueva especificación."
-      - "Completar S2 con mensajes de promotores."
-      - "No adelantar la construcción de módulos de inventario o despacho."
-<<<<<<< HEAD
->>>>>>> 0be3839 (refactor: corrige el cod mediante antigravity)
-=======
->>>>>>> 0be383980431f01848b21bd52ffa00a218476fea
+**Prioridad inmediata:** cerrar formalmente S4 mediante revisión de Git, validación final de los archivos, commit autorizado y eventual merge. Después, planificar S5: persistencia transaccional de pedidos y servicios de negocio, sin adelantar el panel ni implementar decisiones comerciales no aprobadas.
