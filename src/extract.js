@@ -1,9 +1,11 @@
 import { CONFIG } from "./config.js";
+import { escribirCache, generarClaveCache, leerCache } from "./cache.js";
 import { obtenerClienteGemini } from "./gemini.js";
 import {
   crearContenidoUsuario,
   crearInstruccionSistema,
 } from "./prompt.js";
+import { ejecutarConReintentos } from "./reintentos.js";
 import {
   respuestaJsonSchema,
   validarRespuestaFinal,
@@ -193,7 +195,17 @@ export function calcularRequiereRevision(
 }
 
 // Función principal del extractor.
-export async function extraerPedido(mensaje, { fechaReferencia } = {}) {
+export async function extraerPedido(
+  mensaje,
+  {
+    fechaReferencia,
+    usarCache = CONFIG.cache.habilitada,
+    directorioCache = CONFIG.cache.directorio,
+    clienteGemini = null,
+    esperar,
+    randomFn,
+  } = {}
+) {
   if (typeof mensaje !== "string" || !mensaje.trim()) {
     throw new ErrorExtraccionPedido("Debes proporcionar un mensaje válido.", {
       code: "ENTRADA_INVALIDA",
@@ -209,26 +221,52 @@ export async function extraerPedido(mensaje, { fechaReferencia } = {}) {
   }
 
   const referencia = formatearReferenciaTemporal(fechaReferencia);
-  const ai = obtenerClienteGemini();
   const systemInstruction = crearInstruccionSistema();
   const contents = crearContenidoUsuario({
     fechaHoraActual: referencia.fechaHoraActual,
     mensaje,
   });
 
+  const claveCache = generarClaveCache({
+    modelo: CONFIG.modelo,
+    temperatura: CONFIG.temperatura,
+    systemInstruction,
+    contents,
+    responseJsonSchema: respuestaJsonSchema,
+  });
+
+  const resultadoEnCache = await leerCache(claveCache, {
+    directorio: directorioCache,
+    habilitada: usarCache,
+    validar: validarRespuestaFinal,
+  });
+
+  if (resultadoEnCache) {
+    return resultadoEnCache;
+  }
+
+  const ai = clienteGemini ?? obtenerClienteGemini();
+
   let response;
 
   try {
-    response = await ai.models.generateContent({
-      model: CONFIG.modelo,
-      contents,
-      config: {
-        systemInstruction,
-        temperature: CONFIG.temperatura,
-        responseMimeType: "application/json",
-        responseJsonSchema: respuestaJsonSchema,
-      },
-    });
+    response = await ejecutarConReintentos(
+      () =>
+        ai.models.generateContent({
+          model: CONFIG.modelo,
+          contents,
+          config: {
+            systemInstruction,
+            temperature: CONFIG.temperatura,
+            responseMimeType: "application/json",
+            responseJsonSchema: respuestaJsonSchema,
+          },
+        }),
+      {
+        ...(esperar ? { esperar } : {}),
+        ...(randomFn ? { randomFn } : {}),
+      }
+    );
   } catch (error) {
     throw new ErrorExtraccionPedido(
       `Error al comunicarse con la API de Gemini: ${error.message}`,
@@ -325,6 +363,11 @@ export async function extraerPedido(mensaje, { fechaReferencia } = {}) {
       }
     );
   }
+
+  await escribirCache(claveCache, validacionFinal.data, {
+    directorio: directorioCache,
+    habilitada: usarCache,
+  });
 
   return validacionFinal.data;
 }
