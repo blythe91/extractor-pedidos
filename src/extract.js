@@ -181,6 +181,7 @@ export function calcularRequiereRevision(
   const tieneItemIncompleto = pedido.items.some(
     (item) =>
       item.producto === null ||
+      item.sku === null ||
       item.cantidad === null ||
       item.unidad === null
   );
@@ -317,7 +318,7 @@ export async function extraerPedido(mensaje, { fechaReferencia } = {}) {
 
   if (!validacionFinal.success) {
     throw new ErrorExtraccionPedido(
-      "La respuesta final no cumple con el contrato de salida v1.0.",
+      "La respuesta final no cumple con el contrato de salida v1.1.",
       {
         code: "VALIDACION_FINAL_INVALIDA",
         issues: validacionFinal.error.issues,

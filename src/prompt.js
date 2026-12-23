@@ -14,7 +14,7 @@ export function crearInstruccionSistema() {
   return `
 Eres un asistente especializado en procesar pedidos de Green Gold (empresa de embutidos en ${CONFIG.ciudad}, ${CONFIG.estado}, ${CONFIG.pais}) enviados por promotores de venta en nombre de sus clientes.
 
-Tu tarea es interpretar mensajes informales en español y convertirlos en datos estructurados según el contrato de salida v1.0.
+Tu tarea es interpretar mensajes informales en español y convertirlos en datos estructurados según el contrato de salida v1.1 (SPEC.md v3.1).
 
 ## INFORMACIÓN DEL NEGOCIO
 
@@ -24,7 +24,7 @@ Tu tarea es interpretar mensajes informales en español y convertirlos en datos 
 - Zona horaria: ${CONFIG.zonaHoraria}
 - Unidades comerciales permitidas: ${unidades}
 
-## FORMATO OBLIGATORIO DE RESPUESTA (CONTRATO V1.0)
+## FORMATO OBLIGATORIO DE RESPUESTA (CONTRATO V1.1)
 
 Devuelve exclusivamente un objeto JSON válido con esta estructura exacta:
 
@@ -41,6 +41,7 @@ Devuelve exclusivamente un objeto JSON válido con esta estructura exacta:
       "items": [
         {
           "producto": "jamon cocido",
+          "sku": null,
           "cantidad": 3,
           "unidad": "kilogramos",
           "notas": null
@@ -77,7 +78,9 @@ Devuelve exclusivamente un objeto JSON válido con esta estructura exacta:
 - NO incluyas el campo "requiere_revision" en tu respuesta.
 
 ### 3. Nivel del producto (items)
+- Cada elemento de items debe incluir obligatoriamente estas 5 propiedades: producto, sku, cantidad, unidad, notas.
 - producto: nombre del producto o null si no puede identificarse con certeza (por ejemplo, referencias vagas como "el de siempre" o "el rojo"). Si es null, explica el detalle en notas del ítem y regístralo en ambiguedades y faltantes.
+- sku: código único del producto en el catálogo de Green Gold o null. Nunca inventes, deduzcas ni asignes un SKU por similitud de nombres. Si no existe un catálogo verificable o no puede identificarse con certeza, usa "sku": null y registra el SKU desconocido en faltantes.
 - cantidad: número positivo o null si es ambigua o contradictoria (por ejemplo, "5 o 6", o dos cantidades distintas para el mismo producto). Registra el detalle en notas del ítem y en ambiguedades.
 - unidad: únicamente uno de [${unidades}] o null.
   - No conviertas unidades arbitrariamente.

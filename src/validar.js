@@ -32,6 +32,8 @@ export const itemSchema = z
   .object({
     producto: textoOpcionalSchema,
 
+    sku: textoOpcionalSchema,
+
     cantidad: z.number().positive().nullable(),
 
     unidad: unidadSchema.nullable(),
@@ -85,7 +87,7 @@ export const pedidoFinalSchema = pedidoSchema
   })
   .strict();
 
-// Esquema de la respuesta completa esperada de Gemini (contrato v1.0).
+// Esquema de la respuesta completa esperada de Gemini (contrato v1.1).
 export const respuestaGeminiSchema = z
   .object({
     promotor_codigo: promotorCodigoSchema,

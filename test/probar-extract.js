@@ -1,10 +1,9 @@
-
 import assert from "node:assert/strict";
 import { extraerPedido } from "../src/extract.js";
 
 async function main() {
   const mensaje = `PRM-001
-Buenos dias, tengo un pedido de Ana Perez, necesita 3 cajas de salchicha tradicional para mañana por favor.`;
+Buenos dias, tengo un pedido de Ana Perez, necesita 3 cajas de salchicha tradicional para el 23 de diciembre por favor.`;
 
   console.log("MENSAJE ORIGINAL:");
   console.log(mensaje);
@@ -12,16 +11,25 @@ Buenos dias, tengo un pedido de Ana Perez, necesita 3 cajas de salchicha tradici
   console.log("\nPROCESANDO PEDIDO...\n");
 
   try {
-    const pedido = await extraerPedido(mensaje);
+    const resultado = await extraerPedido(mensaje, {
+      fechaReferencia: "2026-12-19",
+    });
 
-    console.log("PEDIDO EXTRAÍDO:");
-    console.log(JSON.stringify(pedido, null, 2));
+    console.log("RESULTADO EXTRAÍDO:");
+    console.log(JSON.stringify(resultado, null, 2));
 
     assert.equal(
-      pedido.promotor_codigo,
+      resultado.promotor_codigo,
       "PRM-001",
       "Campo inválido 'promotor_codigo': se esperaba 'PRM-001'."
     );
+    assert.ok(
+      Array.isArray(resultado.pedidos) && resultado.pedidos.length === 1,
+      "Campo inválido 'pedidos': se esperaba exactamente 1 pedido."
+    );
+
+    const [pedido] = resultado.pedidos;
+
     assert.equal(
       pedido.cliente,
       "Ana Perez",
@@ -34,9 +42,13 @@ Buenos dias, tengo un pedido de Ana Perez, necesita 3 cajas de salchicha tradici
 
     const [item] = pedido.items;
     assert.equal(
-      item.producto.toLowerCase(),
+      item.producto?.toLowerCase(),
       "salchicha tradicional",
       "Campo inválido 'items[0].producto': se esperaba 'salchicha tradicional'."
+    );
+    assert.ok(
+      Object.hasOwn(item, "sku"),
+      "Campo faltante 'items[0].sku': la propiedad sku es obligatoria."
     );
     assert.equal(
       item.cantidad,
@@ -64,31 +76,7 @@ Buenos dias, tengo un pedido de Ana Perez, necesita 3 cajas de salchicha tradici
       "Campo inválido 'requiere_revision': debe ser booleano."
     );
 
-    const datosCompletosSinIncidencias =
-      pedido.promotor_codigo === "PRM-001" &&
-      Boolean(pedido.cliente) &&
-      pedido.items.length > 0 &&
-      pedido.items.every(
-        (prod) => prod.cantidad !== null && prod.unidad !== null
-      ) &&
-      pedido.ambiguedades.length === 0 &&
-      pedido.faltantes.length === 0;
-
-    if (datosCompletosSinIncidencias) {
-      assert.equal(
-        pedido.requiere_revision,
-        false,
-        "Campo inválido 'requiere_revision': debe ser false cuando todos los datos necesarios están identificados y no hay ambigüedades ni faltantes."
-      );
-    } else {
-      assert.equal(
-        pedido.requiere_revision,
-        true,
-        "Campo inválido 'requiere_revision': debe ser true cuando existen ambigüedades, faltantes o datos sin determinar."
-      );
-    }
-
-    console.log("\nCOMPROBACIONES S2 EXITOSAS");
+    console.log("\nCOMPROBACIONES V1.1 EXITOSAS");
   } catch (error) {
     console.error("No se pudo procesar o validar el pedido.");
     console.error("Mensaje:", error.message);

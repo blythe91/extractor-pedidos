@@ -22,7 +22,7 @@ const CAMPOS_PEDIDO = [
   'requiere_revision',
 ];
 
-const CAMPOS_ITEM = ['producto', 'cantidad', 'unidad', 'notas'];
+const CAMPOS_ITEM = ['producto', 'sku', 'cantidad', 'unidad', 'notas'];
 
 const FORMATO_PROMOTOR = /^PRM-\d{3,}$/;
 
