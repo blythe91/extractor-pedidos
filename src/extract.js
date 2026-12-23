@@ -5,10 +5,13 @@ import {
   crearInstruccionSistema,
 } from "./prompt.js";
 import {
-  pedidoJsonSchema,
-  validarPedido,
-  validarPedidoFinal,
+  respuestaJsonSchema,
+  validarRespuestaFinal,
+  validarRespuestaGemini,
 } from "./validar.js";
+
+const DIAS_HABILES_MINIMOS = 3;
+const MS_POR_DIA = 24 * 60 * 60 * 1000;
 
 export class ErrorExtraccionPedido extends Error {
   constructor(message, { code = "ERROR_EXTRACCION", cause, issues = null } = {}) {
@@ -19,34 +22,125 @@ export class ErrorExtraccionPedido extends Error {
   }
 }
 
-// Obtener fecha y hora actuales de referencia en la zona horaria del negocio,
-// incluyendo explícitamente la fecha ISO (YYYY-MM-DD) y la hora (HH:mm).
-function obtenerFechaHoraActual(fecha = new Date()) {
-  const textoLocalizado = new Intl.DateTimeFormat(CONFIG.locale, {
-    dateStyle: "full",
-    timeStyle: "short",
-    timeZone: CONFIG.zonaHoraria,
-  }).format(fecha);
+// Valida que una cadena tenga formato YYYY-MM-DD y represente una fecha real.
+function esFechaIsoValida(fechaIso) {
+  if (typeof fechaIso !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(fechaIso)) {
+    return false;
+  }
 
+  const date = new Date(`${fechaIso}T00:00:00.000Z`);
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === fechaIso
+  );
+}
+
+// Obtiene la fecha actual (YYYY-MM-DD) en la zona horaria del negocio.
+export function obtenerFechaReferenciaActual(fecha = new Date()) {
   const partes = Object.fromEntries(
     new Intl.DateTimeFormat("en-CA", {
       timeZone: CONFIG.zonaHoraria,
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
     })
       .formatToParts(fecha)
       .map(({ type, value }) => [type, value])
   );
 
-  const horaIso = partes.hour === "24" ? "00" : partes.hour;
-  const fechaIso = `${partes.year}-${partes.month}-${partes.day}`;
-  const horaActual = `${horaIso}:${partes.minute}`;
+  return `${partes.year}-${partes.month}-${partes.day}`;
+}
 
-  return `${textoLocalizado} (ISO: ${fechaIso} ${horaActual}, zona horaria: ${CONFIG.zonaHoraria})`;
+// Construye la referencia temporal legible para el prompt a partir de una fecha explícita o actual.
+function formatearReferenciaTemporal(fechaReferencia) {
+  if (fechaReferencia !== undefined) {
+    if (!esFechaIsoValida(fechaReferencia)) {
+      throw new ErrorExtraccionPedido(
+        "La fecha de referencia debe tener formato YYYY-MM-DD válido.",
+        { code: "FECHA_REFERENCIA_INVALIDA" }
+      );
+    }
+
+    const [year, month, day] = fechaReferencia.split("-").map(Number);
+    // Usamos las 12:00 UTC para que en America/Caracas (-04:00) siga siendo exactamente el mismo día.
+    const fechaMediodia = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+    const textoLocalizado = new Intl.DateTimeFormat(CONFIG.locale, {
+      dateStyle: "full",
+      timeZone: CONFIG.zonaHoraria,
+    }).format(fechaMediodia);
+
+    return {
+      fechaReferencia,
+      fechaHoraActual: `${textoLocalizado} (ISO: ${fechaReferencia}, zona horaria: ${CONFIG.zonaHoraria})`,
+    };
+  }
+
+  const ahora = new Date();
+  const fechaActual = obtenerFechaReferenciaActual(ahora);
+  const textoLocalizado = new Intl.DateTimeFormat(CONFIG.locale, {
+    dateStyle: "full",
+    timeStyle: "short",
+    timeZone: CONFIG.zonaHoraria,
+  }).format(ahora);
+
+  const partes = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: CONFIG.zonaHoraria,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })
+      .formatToParts(ahora)
+      .map(({ type, value }) => [type, value])
+  );
+
+  const horaIso = partes.hour === "24" ? "00" : partes.hour;
+
+  return {
+    fechaReferencia: fechaActual,
+    fechaHoraActual: `${textoLocalizado} (ISO: ${fechaActual} ${horaIso}:${partes.minute}, zona horaria: ${CONFIG.zonaHoraria})`,
+  };
+}
+
+// Cuenta días hábiles posteriores a fechaInicioIso hasta fechaFinIso (sábado cuenta, domingo no).
+export function contarDiasHabiles(fechaInicioIso, fechaFinIso) {
+  if (!esFechaIsoValida(fechaInicioIso) || !esFechaIsoValida(fechaFinIso)) {
+    return 0;
+  }
+
+  const [y1, m1, d1] = fechaInicioIso.split("-").map(Number);
+  const [y2, m2, d2] = fechaFinIso.split("-").map(Number);
+
+  const inicio = Date.UTC(y1, m1 - 1, d1);
+  const fin = Date.UTC(y2, m2 - 1, d2);
+
+  if (fin <= inicio) {
+    return 0;
+  }
+
+  let diasHabiles = 0;
+
+  for (let ts = inicio + MS_POR_DIA; ts <= fin; ts += MS_POR_DIA) {
+    const diaSemana = new Date(ts).getUTCDay();
+    if (diaSemana !== 0) {
+      diasHabiles += 1;
+    }
+  }
+
+  return diasHabiles;
+}
+
+// Verifica si la fecha de entrega cumple al menos 3 días hábiles posteriores a la fecha de referencia.
+export function cumplePlazoEntrega(
+  fechaEntrega,
+  fechaReferencia,
+  diasMinimos = DIAS_HABILES_MINIMOS
+) {
+  if (!esFechaIsoValida(fechaEntrega) || !esFechaIsoValida(fechaReferencia)) {
+    return false;
+  }
+
+  return contarDiasHabiles(fechaReferencia, fechaEntrega) >= diasMinimos;
 }
 
 // Extrae el código obligatorio de promotor al inicio del mensaje original.
@@ -55,34 +149,50 @@ export function extraerCodigoPromotor(mensaje) {
     return null;
   }
 
-  const coincidencia = mensaje.trim().match(/^PRM-\d{3}(?=\s|$)/);
+  const coincidencia = mensaje.trim().match(/^PRM-\d{3,}(?=\s|$)/);
   return coincidencia ? coincidencia[0] : null;
 }
 
-// Calcula requiere_revision exclusivamente con reglas de la aplicación.
+// Calcula requiere_revision individualmente para cada pedido según las reglas de negocio.
 export function calcularRequiereRevision(
   pedido,
-  { promotorEsperado, promotorCoincide }
+  { fechaReferencia, promotorCoincide = true } = {}
 ) {
-  if (promotorEsperado === null || !promotorCoincide) {
+  if (!promotorCoincide) {
     return true;
   }
 
-  if (pedido.items.length === 0) {
+  if (!pedido.cliente) {
     return true;
   }
 
-  if (pedido.ambiguedades.length > 0 || pedido.faltantes.length > 0) {
+  if (!pedido.fecha_entrega) {
     return true;
   }
 
-  return pedido.items.some(
-    (item) => item.cantidad === null || item.unidad === null
+  if (!cumplePlazoEntrega(pedido.fecha_entrega, fechaReferencia)) {
+    return true;
+  }
+
+  if (!Array.isArray(pedido.items) || pedido.items.length === 0) {
+    return true;
+  }
+
+  const tieneItemIncompleto = pedido.items.some(
+    (item) =>
+      item.producto === null ||
+      item.cantidad === null ||
+      item.unidad === null
   );
+  if (tieneItemIncompleto) {
+    return true;
+  }
+
+  return pedido.ambiguedades.length > 0 || pedido.faltantes.length > 0;
 }
 
 // Función principal del extractor.
-export async function extraerPedido(mensaje) {
+export async function extraerPedido(mensaje, { fechaReferencia } = {}) {
   if (typeof mensaje !== "string" || !mensaje.trim()) {
     throw new ErrorExtraccionPedido("Debes proporcionar un mensaje válido.", {
       code: "ENTRADA_INVALIDA",
@@ -90,11 +200,18 @@ export async function extraerPedido(mensaje) {
   }
 
   const promotorEsperado = extraerCodigoPromotor(mensaje);
+  if (promotorEsperado === null) {
+    throw new ErrorExtraccionPedido(
+      "El mensaje no comienza con un código de promotor válido (formato PRM- seguido de 3 o más dígitos).",
+      { code: "PROMOTOR_INVALIDO" }
+    );
+  }
+
+  const referencia = formatearReferenciaTemporal(fechaReferencia);
   const ai = obtenerClienteGemini();
-  const fechaHoraActual = obtenerFechaHoraActual();
   const systemInstruction = crearInstruccionSistema();
   const contents = crearContenidoUsuario({
-    fechaHoraActual,
+    fechaHoraActual: referencia.fechaHoraActual,
     mensaje,
   });
 
@@ -108,7 +225,7 @@ export async function extraerPedido(mensaje) {
         systemInstruction,
         temperature: CONFIG.temperatura,
         responseMimeType: "application/json",
-        responseJsonSchema: pedidoJsonSchema,
+        responseJsonSchema: respuestaJsonSchema,
       },
     });
   } catch (error) {
@@ -129,10 +246,10 @@ export async function extraerPedido(mensaje) {
     });
   }
 
-  let pedido;
+  let datosCrudos;
 
   try {
-    pedido = JSON.parse(textoRespuesta);
+    datosCrudos = JSON.parse(textoRespuesta);
   } catch (error) {
     throw new ErrorExtraccionPedido(
       "Gemini devolvió una respuesta que no es JSON válido.",
@@ -143,11 +260,11 @@ export async function extraerPedido(mensaje) {
     );
   }
 
-  const resultado = validarPedido(pedido);
+  const resultado = validarRespuestaGemini(datosCrudos);
 
   if (!resultado.success) {
     throw new ErrorExtraccionPedido(
-      "El pedido contiene datos inválidos y no puede continuar.",
+      "La respuesta de extracción contiene datos inválidos y no puede continuar.",
       {
         code: "VALIDACION_INVALIDA",
         issues: resultado.error.issues,
@@ -156,60 +273,51 @@ export async function extraerPedido(mensaje) {
   }
 
   const datosGemini = resultado.data;
-  const ambiguedades = [...datosGemini.ambiguedades];
-  const faltantes = [...datosGemini.faltantes];
 
-  let promotorFinal = promotorEsperado;
-  let promotorCoincide = true;
-
-  if (promotorEsperado === null) {
-    promotorFinal = null;
-    promotorCoincide = false;
-
-    const yaTieneFaltantePromotor = faltantes.some((item) =>
-      item.toLowerCase().includes("promotor")
-    );
-    if (!yaTieneFaltantePromotor) {
-      faltantes.push(
-        "No se encontró un código de promotor válido (formato PRM-000) al inicio del mensaje."
-      );
-    }
-
-    if (datosGemini.promotor_codigo !== null) {
-      ambiguedades.push(
-        `Gemini devolvió un código de promotor (${datosGemini.promotor_codigo}) que no está presente al inicio del mensaje original.`
-      );
-    }
-  } else if (datosGemini.promotor_codigo !== promotorEsperado) {
-    promotorCoincide = false;
-    promotorFinal = promotorEsperado;
-    ambiguedades.push(
-      `El código de promotor devuelto por Gemini (${datosGemini.promotor_codigo ?? "null"}) no coincide con el código del mensaje original (${promotorEsperado}).`
+  if (datosGemini.pedidos.length === 0) {
+    throw new ErrorExtraccionPedido(
+      "El mensaje tiene un código de promotor válido, pero no constituye un pedido.",
+      { code: "MENSAJE_SIN_PEDIDO" }
     );
   }
 
-  const pedidoConReglas = {
-    ...datosGemini,
-    promotor_codigo: promotorFinal,
-    ambiguedades,
-    faltantes,
-  };
+  const promotorCoincide = datosGemini.promotor_codigo === promotorEsperado;
 
-  const requiere_revision = calcularRequiereRevision(pedidoConReglas, {
-    promotorEsperado,
-    promotorCoincide,
+  const pedidosFinales = datosGemini.pedidos.map((pedido) => {
+    const ambiguedades = [...pedido.ambiguedades];
+
+    if (!promotorCoincide) {
+      ambiguedades.push(
+        `El código de promotor devuelto por Gemini (${datosGemini.promotor_codigo ?? "null"}) no coincide con el código del mensaje original (${promotorEsperado}).`
+      );
+    }
+
+    const pedidoConReglas = {
+      ...pedido,
+      ambiguedades,
+    };
+
+    const requiere_revision = calcularRequiereRevision(pedidoConReglas, {
+      fechaReferencia: referencia.fechaReferencia,
+      promotorCoincide,
+    });
+
+    return {
+      ...pedidoConReglas,
+      requiere_revision,
+    };
   });
 
-  const pedidoFinal = {
-    ...pedidoConReglas,
-    requiere_revision,
+  const respuestaFinal = {
+    promotor_codigo: promotorEsperado,
+    pedidos: pedidosFinales,
   };
 
-  const validacionFinal = validarPedidoFinal(pedidoFinal);
+  const validacionFinal = validarRespuestaFinal(respuestaFinal);
 
   if (!validacionFinal.success) {
     throw new ErrorExtraccionPedido(
-      "El pedido final no cumple con el contrato de salida.",
+      "La respuesta final no cumple con el contrato de salida v1.0.",
       {
         code: "VALIDACION_FINAL_INVALIDA",
         issues: validacionFinal.error.issues,
