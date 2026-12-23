@@ -85,6 +85,8 @@ Gemini no debe:
 
 ### Validación y reglas de negocio
 
+- Node.js valida el código de promotor (`^PRM-\d{3,}$`) antes de invocar a Gemini; si falta o es inválido, lanza `PROMOTOR_INVALIDO` sin consumir cuota (`{ "promotor_codigo": null, "pedidos": [] }` es la respuesta contractual de Gemini si recibe ese caso).
+- Si Gemini devuelve un código de promotor distinto al extraído del mensaje original, Node.js conserva el código original, no asigna el pedido al código devuelto por Gemini, registra una ambigüedad y marca `requiere_revision: true`.
 - Toda salida se valida con Zod antes de utilizarse.
 - Node.js calcula `requiere_revision` por cada pedido.
 - Node.js valida productos, SKU, unidades, modalidades permitidas, cantidades mínimas y condiciones comerciales.

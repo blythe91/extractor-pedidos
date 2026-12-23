@@ -82,14 +82,16 @@ Ejemplos válidos:
 
 El código debe aparecer al inicio del mensaje. No se debe deducir ni inventar la identidad del promotor.
 
-Gemini debe extraer el código que aparece en el mensaje. Node.js y Zod deben validar que cumpla el formato establecido.
+Node.js valida el código de promotor al inicio del mensaje antes de invocar a Gemini. Si el código está ausente o no cumple el formato establecido, Node.js rechaza el mensaje lanzando el error `PROMOTOR_INVALIDO` sin consumir cuota de API.
 
-Si el código está ausente o no cumple el formato, el resultado del extractor debe representar esta situación con:
+Por su parte, `{ "promotor_codigo": null, "pedidos": [] }` es la respuesta contractual que Gemini debe producir si recibe un mensaje con código inválido o ausente.
 
-- `promotor_codigo: null`
-- `pedidos: []`
+Gemini debe extraer el código que aparece en el mensaje y Zod debe validar que cumpla el formato establecido. Si Gemini devuelve un `promotor_codigo` distinto al extraído originalmente del mensaje, Node.js:
 
-Node.js debe identificarla como un error de código de promotor inválido.
+- Conserva el código de promotor extraído originalmente del mensaje.
+- No asigna el pedido al código devuelto por Gemini.
+- Registra una ambigüedad en cada pedido afectado.
+- Marca `requiere_revision: true`.
 
 ### 3.2 Identificación del cliente
 
@@ -382,6 +384,7 @@ Node.js debe calcularlo individualmente para cada pedido.
 
 Un pedido debe requerir revisión cuando se presente al menos una de estas condiciones:
 
+- El código de promotor devuelto por Gemini no coincide con el código extraído del mensaje original.
 - No se identifica el cliente.
 - No se identifica la fecha de entrega.
 - No se identifican productos válidos.
@@ -422,7 +425,9 @@ Si el código no aparece al inicio del mensaje o no cumple el formato establecid
 }
 ```
 
-Node.js debe identificar esta situación como un error de código de promotor inválido.
+Node.js valida el código de promotor al inicio del mensaje antes de invocar a Gemini; si está ausente o no cumple el formato establecido, lanza el error `PROMOTOR_INVALIDO` sin llamar al modelo.
+
+La estructura anterior (`{ "promotor_codigo": null, "pedidos": [] }`) corresponde a la respuesta contractual que Gemini debe producir ante un código inválido si recibe ese caso directamente.
 
 ### 10.2 Mensaje sin pedido
 

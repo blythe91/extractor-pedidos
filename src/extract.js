@@ -242,6 +242,13 @@ export async function extraerPedido(
   });
 
   if (resultadoEnCache) {
+    if (resultadoEnCache.pedidos.length === 0) {
+      throw new ErrorExtraccionPedido(
+        "El mensaje tiene un código de promotor válido, pero no constituye un pedido.",
+        { code: "MENSAJE_SIN_PEDIDO" }
+      );
+    }
+
     return resultadoEnCache;
   }
 
@@ -314,6 +321,27 @@ export async function extraerPedido(
   const datosGemini = resultado.data;
 
   if (datosGemini.pedidos.length === 0) {
+    const respuestaSinPedido = {
+      promotor_codigo: promotorEsperado,
+      pedidos: [],
+    };
+    const validacionSinPedido = validarRespuestaFinal(respuestaSinPedido);
+
+    if (!validacionSinPedido.success) {
+      throw new ErrorExtraccionPedido(
+        "La respuesta final no cumple con el contrato de salida v1.1.",
+        {
+          code: "VALIDACION_FINAL_INVALIDA",
+          issues: validacionSinPedido.error.issues,
+        }
+      );
+    }
+
+    await escribirCache(claveCache, validacionSinPedido.data, {
+      directorio: directorioCache,
+      habilitada: usarCache,
+    });
+
     throw new ErrorExtraccionPedido(
       "El mensaje tiene un código de promotor válido, pero no constituye un pedido.",
       { code: "MENSAJE_SIN_PEDIDO" }

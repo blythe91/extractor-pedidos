@@ -241,4 +241,71 @@ describe("Caché local e integración con extraerPedido", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("8. mensaje sin pedido válido se guarda en caché, lanza MENSAJE_SIN_PEDIDO y no reconsulta Gemini", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gg-cache-sin-pedido-"));
+    try {
+      const respuestaSinPedido = {
+        promotor_codigo: "PRM-001",
+        pedidos: [],
+      };
+      const mock = crearClienteMock([respuestaSinPedido]);
+      const mensaje = "PRM-001\nBuenos dias, mañana van a trabajar?";
+
+      await assert.rejects(
+        () =>
+          extraerPedido(mensaje, {
+            fechaReferencia: "2026-12-19",
+            directorioCache: dir,
+            usarCache: true,
+            clienteGemini: mock,
+          }),
+        (err) => err.code === "MENSAJE_SIN_PEDIDO"
+      );
+      assert.equal(mock.llamadas, 1);
+
+      const archivos = await import("node:fs/promises").then((fs) => fs.readdir(dir));
+      assert.equal(archivos.length, 1, "Debe almacenar en caché la respuesta sin pedido válida");
+
+      await assert.rejects(
+        () =>
+          extraerPedido(mensaje, {
+            fechaReferencia: "2026-12-19",
+            directorioCache: dir,
+            usarCache: true,
+            clienteGemini: mock,
+          }),
+        (err) => err.code === "MENSAJE_SIN_PEDIDO"
+      );
+      assert.equal(mock.llamadas, 1, "La segunda ejecución debe leer de caché sin llamar a Gemini");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("9. respuesta sin pedido con esquema inválido no se almacena en caché", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gg-cache-sin-pedido-inv-"));
+    try {
+      const mock = crearClienteMock([
+        { promotor_codigo: "PRM-001", pedidos: [], campo_extra: true },
+      ]);
+      const mensaje = "PRM-001\nBuenos dias, consulta general.";
+
+      await assert.rejects(
+        () =>
+          extraerPedido(mensaje, {
+            fechaReferencia: "2026-12-19",
+            directorioCache: dir,
+            usarCache: true,
+            clienteGemini: mock,
+          }),
+        (err) => err.code === "VALIDACION_INVALIDA"
+      );
+
+      const archivos = await import("node:fs/promises").then((fs) => fs.readdir(dir));
+      assert.equal(archivos.length, 0, "No debe guardar respuestas inválidas en caché");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

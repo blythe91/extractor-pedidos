@@ -725,6 +725,121 @@ export function compararPedido(
   };
 }
 
+// Construye la evaluación de un pedido adicional devuelto por Gemini que no era esperado.
+function crearEvaluacionPedidoAdicional(pedidoObtenido) {
+  const detalle = "Se extrajo un pedido adicional no esperado.";
+  const evaluarOpcionalAdicional = (valor) =>
+    valor === null || valor === undefined
+      ? crearResultadoCampo(ESTADO_COMPARACION.NO_EVALUABLE, null, null)
+      : crearResultadoCampo(ESTADO_COMPARACION.INCORRECTO, null, valor, detalle);
+
+  const evaluarListaAdicional = (lista) =>
+    Array.isArray(lista) && lista.length > 0
+      ? crearResultadoCampo(ESTADO_COMPARACION.INCORRECTO, [], lista, detalle)
+      : crearResultadoCampo(ESTADO_COMPARACION.NO_EVALUABLE, [], []);
+
+  const camposPedido = {
+    cliente: crearResultadoCampo(
+      ESTADO_COMPARACION.INCORRECTO,
+      null,
+      pedidoObtenido?.cliente ?? null,
+      detalle
+    ),
+    fecha_entrega: crearResultadoCampo(
+      ESTADO_COMPARACION.INCORRECTO,
+      null,
+      pedidoObtenido?.fecha_entrega ?? null,
+      detalle
+    ),
+    hora_entrega: evaluarOpcionalAdicional(pedidoObtenido?.hora_entrega),
+    direccion: evaluarOpcionalAdicional(pedidoObtenido?.direccion),
+    modalidad_entrega: evaluarOpcionalAdicional(
+      pedidoObtenido?.modalidad_entrega
+    ),
+    metodo_pago: evaluarOpcionalAdicional(pedidoObtenido?.metodo_pago),
+    notas: evaluarOpcionalAdicional(pedidoObtenido?.notas),
+    ambiguedades: evaluarListaAdicional(pedidoObtenido?.ambiguedades),
+    faltantes: evaluarListaAdicional(pedidoObtenido?.faltantes),
+    requiere_revision: crearResultadoCampo(
+      ESTADO_COMPARACION.INCORRECTO,
+      null,
+      pedidoObtenido?.requiere_revision ?? null,
+      detalle
+    ),
+  };
+
+  const itemsObtenidos = Array.isArray(pedidoObtenido?.items)
+    ? pedidoObtenido.items
+    : [];
+  const itemsComparados = itemsObtenidos.map((itemObt) => ({
+    campos: {
+      producto: crearResultadoCampo(
+        ESTADO_COMPARACION.INCORRECTO,
+        null,
+        itemObt?.producto ?? null,
+        detalle
+      ),
+      sku: crearResultadoCampo(
+        ESTADO_COMPARACION.INCORRECTO,
+        null,
+        itemObt?.sku ?? null,
+        detalle
+      ),
+      cantidad: crearResultadoCampo(
+        ESTADO_COMPARACION.INCORRECTO,
+        null,
+        itemObt?.cantidad ?? null,
+        detalle
+      ),
+      unidad: crearResultadoCampo(
+        ESTADO_COMPARACION.INCORRECTO,
+        null,
+        itemObt?.unidad ?? null,
+        detalle
+      ),
+      notas: evaluarOpcionalAdicional(itemObt?.notas),
+    },
+    es_correcto: false,
+  }));
+
+  let camposEvaluables = 0;
+  let camposIncorrectos = 0;
+  let camposNoEvaluables = 0;
+
+  const contabilizar = (res) => {
+    if (res.estado === ESTADO_COMPARACION.NO_EVALUABLE) {
+      camposNoEvaluables += 1;
+      return;
+    }
+    camposEvaluables += 1;
+    camposIncorrectos += 1;
+  };
+
+  for (const res of Object.values(camposPedido)) {
+    contabilizar(res);
+  }
+  for (const itemComp of itemsComparados) {
+    for (const res of Object.values(itemComp.campos)) {
+      contabilizar(res);
+    }
+  }
+
+  return {
+    adicional_no_esperado: true,
+    campos: camposPedido,
+    items: itemsComparados,
+    resumen: {
+      campos_evaluables: camposEvaluables,
+      campos_correctos: 0,
+      campos_incorrectos: camposIncorrectos,
+      campos_no_resueltos: 0,
+      campos_no_evaluables: camposNoEvaluables,
+      pedido_completamente_correcto: false,
+      pedido_adicional_no_esperado: true,
+    },
+  };
+}
+
 // Evalúa un caso completo (promotor_codigo + pedidos múltiples o caso sin pedidos).
 export function evaluarCaso(
   caso,
@@ -767,13 +882,20 @@ export function evaluarCaso(
         `Se esperaban ${pedidosEsperados.length} pedido(s), pero se obtuvieron ${pedidosObtenidos.length}.`
       );
 
+  const maxPedidos = Math.max(pedidosEsperados.length, pedidosObtenidos.length);
   const pedidosEvaluados = [];
-  for (let i = 0; i < pedidosEsperados.length; i++) {
-    pedidosEvaluados.push(
-      compararPedido(pedidosEsperados[i], pedidosObtenidos[i], {
-        fechaReferencia,
-      })
-    );
+  for (let i = 0; i < maxPedidos; i++) {
+    if (i < pedidosEsperados.length) {
+      pedidosEvaluados.push(
+        compararPedido(pedidosEsperados[i], pedidosObtenidos[i], {
+          fechaReferencia,
+        })
+      );
+    } else {
+      pedidosEvaluados.push(
+        crearEvaluacionPedidoAdicional(pedidosObtenidos[i])
+      );
+    }
   }
 
   return {

@@ -265,4 +265,125 @@ describe("Evaluador de precisión — Green Gold (S3)", () => {
     assert.equal(informe.precision_global.porcentaje, 100);
     assert.equal(informe.comparaciones_no_resueltas.length, 0);
   });
+
+  it("22. igual cantidad de pedidos y contenido correcto (caso 13)", () => {
+    const datos = cargarCasosPrueba();
+    const caso13 = datos.casos.find((c) => c.id === 13);
+    const simulado = structuredClone(caso13.esperado);
+
+    const evalCaso = evaluarCaso(caso13, simulado, {
+      fechaReferencia: datos.fecha_referencia,
+    });
+    assert.equal(evalCaso.cantidad_pedidos.estado, ESTADO_COMPARACION.CORRECTO);
+    assert.equal(evalCaso.pedidos.length, 2);
+    assert.equal(evalCaso.pedidos[0].resumen.pedido_completamente_correcto, true);
+    assert.equal(evalCaso.pedidos[1].resumen.pedido_completamente_correcto, true);
+  });
+
+  it("23. detecta un pedido esperado que falta", () => {
+    const datos = cargarCasosPrueba();
+    const caso13 = datos.casos.find((c) => c.id === 13);
+    const incompleto = {
+      promotor_codigo: caso13.esperado.promotor_codigo,
+      pedidos: [structuredClone(caso13.esperado.pedidos[0])],
+    };
+
+    const evalCaso = evaluarCaso(caso13, incompleto, {
+      fechaReferencia: datos.fecha_referencia,
+    });
+    assert.equal(evalCaso.cantidad_pedidos.estado, ESTADO_COMPARACION.INCORRECTO);
+    assert.equal(evalCaso.cantidad_pedidos.esperado, 2);
+    assert.equal(evalCaso.cantidad_pedidos.obtenido, 1);
+    assert.equal(evalCaso.pedidos.length, 2);
+    assert.equal(evalCaso.pedidos[1].resumen.pedido_completamente_correcto, false);
+
+    const informe = evaluarResultados(
+      { ...datos, casos: [caso13] },
+      { 13: incompleto },
+      { modo: "prueba_local" }
+    );
+    assert.equal(informe.pedidos_completamente_correctos.correctos, 0);
+    assert.ok(informe.precision_global.porcentaje < 100);
+  });
+
+  it("24. detecta e informa un pedido adicional no esperado", () => {
+    const datos = cargarCasosPrueba();
+    const caso1 = datos.casos.find((c) => c.id === 1);
+    const conAdicional = structuredClone(caso1.esperado);
+    conAdicional.pedidos.push(structuredClone(caso1.esperado.pedidos[0]));
+
+    const evalCaso = evaluarCaso(caso1, conAdicional, {
+      fechaReferencia: datos.fecha_referencia,
+    });
+    assert.equal(evalCaso.cantidad_pedidos.estado, ESTADO_COMPARACION.INCORRECTO);
+    assert.equal(evalCaso.cantidad_pedidos.esperado, 1);
+    assert.equal(evalCaso.cantidad_pedidos.obtenido, 2);
+    assert.equal(evalCaso.pedidos.length, 2);
+    assert.equal(evalCaso.pedidos[1].adicional_no_esperado, true);
+    assert.equal(evalCaso.pedidos[1].resumen.pedido_completamente_correcto, false);
+
+    const informe = evaluarResultados(
+      { ...datos, casos: [caso1] },
+      { 1: conAdicional },
+      { modo: "prueba_local" }
+    );
+    assert.equal(informe.total_pedidos_evaluados, 2);
+    assert.equal(informe.pedidos_completamente_correctos.correctos, 0);
+    assert.ok(informe.precision_global.porcentaje < 100);
+    assert.ok(
+      informe.errores_encontrados.some((e) =>
+        String(e.detalle).includes("pedido adicional no esperado")
+      )
+    );
+  });
+
+  it("25. detecta e informa varios pedidos adicionales no esperados", () => {
+    const datos = cargarCasosPrueba();
+    const caso1 = datos.casos.find((c) => c.id === 1);
+    const conVariosAdicionales = structuredClone(caso1.esperado);
+    conVariosAdicionales.pedidos.push(
+      structuredClone(caso1.esperado.pedidos[0]),
+      structuredClone(caso1.esperado.pedidos[0])
+    );
+
+    const evalCaso = evaluarCaso(caso1, conVariosAdicionales, {
+      fechaReferencia: datos.fecha_referencia,
+    });
+    assert.equal(evalCaso.cantidad_pedidos.estado, ESTADO_COMPARACION.INCORRECTO);
+    assert.equal(evalCaso.pedidos.length, 3);
+    assert.equal(evalCaso.pedidos[1].adicional_no_esperado, true);
+    assert.equal(evalCaso.pedidos[2].adicional_no_esperado, true);
+
+    const informe = evaluarResultados(
+      { ...datos, casos: [caso1] },
+      { 1: conVariosAdicionales },
+      { modo: "prueba_local" }
+    );
+    assert.equal(informe.total_pedidos_evaluados, 3);
+    assert.equal(informe.pedidos_completamente_correctos.correctos, 0);
+    assert.ok(informe.precision_global.porcentaje < 100);
+  });
+
+  it("26. cantidad correcta de pedidos pero con contenido incorrecto", () => {
+    const datos = cargarCasosPrueba();
+    const caso13 = datos.casos.find((c) => c.id === 13);
+    const contenidoIncorrecto = structuredClone(caso13.esperado);
+    contenidoIncorrecto.pedidos[1].items[0].cantidad = 99;
+
+    const evalCaso = evaluarCaso(caso13, contenidoIncorrecto, {
+      fechaReferencia: datos.fecha_referencia,
+    });
+    assert.equal(evalCaso.cantidad_pedidos.estado, ESTADO_COMPARACION.CORRECTO);
+    assert.equal(evalCaso.pedidos[0].resumen.pedido_completamente_correcto, true);
+    assert.equal(evalCaso.pedidos[1].resumen.pedido_completamente_correcto, false);
+
+    const informe = evaluarResultados(
+      { ...datos, casos: [caso13] },
+      { 13: contenidoIncorrecto },
+      { modo: "prueba_local" }
+    );
+    assert.equal(informe.pedidos_completamente_correctos.correctos, 1);
+    assert.equal(informe.pedidos_completamente_correctos.total_evaluados, 2);
+    assert.equal(informe.pedidos_completamente_correctos.porcentaje, 50);
+  });
 });
