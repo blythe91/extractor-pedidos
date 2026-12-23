@@ -1,10 +1,10 @@
 # Especificación técnica del extractor de pedidos — Green Gold
 
-**Versión:** 3.1  
+**Versión:** 3.3  
 **Contrato del extractor:** v1.1  
 **Proyecto:** Green Gold - Sistema Inteligente de Gestión de Pedidos  
-**Documento relacionado:** `CONTEXT.md` v2.0  
-**Estado:** Especificación técnica para implementación y pruebas
+**Documento relacionado:** `CONTEXT.md` v3.2  
+**Estado:** Especificación técnica y comercial para implementación y pruebas
 
 ---
 
@@ -16,6 +16,8 @@ El extractor utilizará Google Gemini para interpretar el mensaje y producir inf
 
 El objetivo es facilitar la recepción y estructuración de pedidos, sin sustituir la revisión ni la aprobación humana.
 
+El extractor es el primer componente del sistema. No debe confundirse con el motor comercial, el sistema de inventario ni el proceso de aprobación y despacho.
+
 ## 2. Alcance
 
 ### 2.1 Funcionalidades incluidas
@@ -25,7 +27,8 @@ El objetivo es facilitar la recepción y estructuración de pedidos, sin sustitu
 - Identificar al cliente mencionado en la solicitud.
 - Interpretar uno o varios pedidos dentro de un mismo mensaje.
 - Separar pedidos que correspondan a entregas independientes.
-- Interpretar productos, SKU y cantidades solicitadas.
+- Interpretar productos, cantidades, unidades y presentaciones solicitadas.
+- Extraer SKU únicamente cuando exista una correspondencia verificable.
 - Extraer información de entrega y condiciones comerciales cuando aparezca.
 - Interpretar fechas relativas utilizando una fecha de referencia explícita.
 - Identificar ambigüedades, contradicciones y datos faltantes.
@@ -33,12 +36,16 @@ El objetivo es facilitar la recepción y estructuración de pedidos, sin sustitu
 - Validar la respuesta mediante Zod.
 - Calcular si cada pedido requiere revisión humana.
 
-### 2.2 Funcionalidades excluidas
+### 2.2 Funcionalidades excluidas del extractor
 
 El extractor no será responsable de:
 
 - Consultar o confirmar inventario.
 - Reservar mercancía.
+- Determinar precios.
+- Calcular descuentos.
+- Determinar la elegibilidad de combos.
+- Calcular tasas de cambio.
 - Aprobar o rechazar pedidos.
 - Registrar cantidades preparadas.
 - Confirmar cantidades despachadas.
@@ -46,7 +53,7 @@ El extractor no será responsable de:
 - Confirmar pagos.
 - Modificar estados operativos.
 
-Estas funcionalidades corresponden a otras etapas del sistema descritas en `CONTEXT.md`.
+Estas funcionalidades corresponden a otros componentes del sistema descritos en `CONTEXT.md`.
 
 ## 3. Origen del pedido e identificación de personas
 
@@ -61,11 +68,11 @@ El sistema debe distinguir:
 
 Cada mensaje que se procese como posible pedido debe comenzar con un código de promotor obligatorio.
 
-Formato:
+Formato del código:
 
 - Prefijo: `PRM-`.
 - Seguido de tres o más dígitos.
-- Expresión regular: `^PRM-\d{3,}$`.
+- Expresión regular aplicada al código extraído: `^PRM-\d{3,}$`.
 
 Ejemplos válidos:
 
@@ -168,8 +175,8 @@ Cada elemento de `items` debe tener esta estructura:
 
 | Campo | Tipo | Descripción |
 |---|---|---|
-| `producto` | string o null | Nombre del producto |
-| `sku` | string o null | Código único del producto en el catálogo de Green Gold |
+| `producto` | string o null | Nombre o descripción del producto solicitado |
+| `sku` | string o null | Código único del producto, solo si puede verificarse |
 | `cantidad` | number o null | Cantidad numérica solicitada |
 | `unidad` | string o null | Unidad comercial identificada |
 | `notas` | string o null | Presentación u otra descripción adicional |
@@ -185,11 +192,23 @@ Cada elemento de `items` debe tener esta estructura:
 - Un producto sin SKU identificado debe requerir revisión humana.
 - Cuando exista un catálogo oficial de productos, la identificación del SKU deberá contrastarse con dicho catálogo.
 
+**Separación de responsabilidades:**
+
+Gemini puede reconocer el nombre del producto, pero no debe inventar ni asignar un SKU por semejanza de nombres.
+
+La resolución del SKU podrá realizarse mediante Node.js y el catálogo oficial, siempre que exista una correspondencia inequívoca y verificable.
+
+Si no existe correspondencia segura, el SKU permanecerá en `null`.
+
+### 5.4 Campos opcionales y arreglos
+
 Los campos opcionales de información pueden utilizar `null` cuando el dato no esté disponible.
 
 Los arreglos `pedidos`, `items`, `ambiguedades` y `faltantes` deben existir en la estructura, aunque no contengan elementos.
 
-### 5.4 Campo calculado por Node.js
+No se deben agregar al JSON campos económicos que no pertenecen al contrato del extractor.
+
+### 5.5 Campo calculado por Node.js
 
 La aplicación agregará a cada pedido:
 
@@ -197,7 +216,7 @@ La aplicación agregará a cada pedido:
 
 Este campo no forma parte de la respuesta generada por Gemini. Node.js lo calcula después de validar y procesar la extracción.
 
-### 5.5 Permanencia del SKU
+### 5.6 Permanencia del SKU
 
 El SKU forma parte de la estructura permanente de los productos de Green Gold.
 
@@ -233,6 +252,10 @@ La implementación debe conservar el campo incluso cuando su valor sea `null`.
 16. No aprobar pedidos ni modificar estados operativos.
 17. No combinar entregas independientes en un solo pedido.
 18. No agregar al JSON campos que no estén definidos en el contrato.
+19. No calcular ni incluir precios o descuentos.
+20. No interpretar una mención de precio como una condición comercial aprobada.
+21. No decidir si un producto cumple un mínimo de venta.
+22. No decidir si un producto es elegible para un combo.
 
 ## 7. Reglas para fechas y horas
 
@@ -323,6 +346,18 @@ Reglas:
 11. Si no se conoce el SKU, utilizar `sku: null` y registrar el faltante o ambigüedad.
 12. No asignar un SKU aproximado ni utilizar el SKU de otro producto.
 
+### 8.1 Presentaciones no normalizadas
+
+Cuando el cliente mencione una presentación que no corresponda a una unidad comercial definida, se debe conservar la expresión original en `notas`.
+
+Ejemplo:
+
+«2 bandejas de salchicha y una bolsa grande de mortadela».
+
+La extracción debe conservar las presentaciones solicitadas. No debe convertirlas automáticamente en kilogramos, paquetes o unidades.
+
+Si no puede determinarse una unidad comercial válida, se utilizará `unidad: null` y el pedido requerirá revisión.
+
 ## 9. Ambigüedades, faltantes y revisión humana
 
 El extractor debe diferenciar:
@@ -356,12 +391,23 @@ Un pedido debe requerir revisión cuando se presente al menos una de estas condi
 - Existen ambigüedades relevantes.
 - Existen datos obligatorios faltantes.
 - La fecha de entrega incumple la antelación mínima de tres días hábiles.
+- Un producto no cumple su cantidad mínima de venta.
+- La modalidad solicitada no está permitida para ese producto.
+- Existe una condición comercial que requiere autorización.
 
 El pedido solamente podrá quedar con `requiere_revision: false` cuando se hayan cumplido las condiciones necesarias y no existan ambigüedades pendientes.
 
 La revisión se calcula por pedido, no por mensaje completo. Por tanto, un mensaje con varias entregas puede producir pedidos con diferentes resultados de revisión.
 
 La salida de Gemini no constituye una aprobación del pedido.
+
+### 9.2 Revisión de productos y revisión del pedido
+
+Node.js debe poder identificar qué producto o línea originó la revisión, además de marcar el pedido correspondiente.
+
+Esto permitirá que una persona autorizada revise el problema sin perder la información original de la solicitud.
+
+La autorización de una excepción no debe eliminar ni sobrescribir la cantidad solicitada, la modalidad original ni el motivo de revisión.
 
 ## 10. Mensajes que no contienen pedidos y errores de extracción
 
@@ -405,15 +451,16 @@ Si la respuesta de Gemini no es JSON válido o no cumple el contrato, Node.js de
 - Extraer el código del promotor.
 - Reconocer si el mensaje contiene uno o varios pedidos.
 - Separar pedidos con entregas independientes.
-- Extraer clientes, fechas, horas, productos, cantidades y demás datos disponibles.
+- Extraer clientes, fechas, horas, productos, cantidades, unidades y presentaciones solicitadas.
 - Identificar SKU únicamente cuando exista información verificable.
-- No inventar SKU.
+- No inventar SKU, precios, porcentajes de descuento ni tasas de cambio.
 - Identificar ambigüedades, contradicciones y datos faltantes.
 - Interpretar fechas relativas utilizando la fecha de referencia proporcionada.
 - Generar JSON conforme al contrato definido.
 - Incluir siempre la propiedad `sku` en cada producto.
 - No generar `requiere_revision`.
 - No aprobar ni rechazar pedidos.
+- No calcular precios, descuentos ni elegibilidad de combos.
 
 ### 11.2 Zod
 
@@ -428,29 +475,298 @@ Si la respuesta de Gemini no es JSON válido o no cumple el contrato, Node.js de
 - Rechazar campos no permitidos.
 - Aplicar las reglas de validación definidas en el proyecto.
 
-### 11.3 Sistema Node.js
+### 11.3 Sistema Node.js y motor comercial
+
+**Extracción y validación:**
 
 - Proporcionar la fecha de referencia y la zona horaria para interpretar fechas.
-- Invocar Gemini.
+- Invocar Gemini con caché local y reintentos ante errores temporales.
 - Procesar y validar su respuesta.
 - Identificar códigos de promotor inválidos.
 - Identificar mensajes que no contienen pedidos.
 - Calcular la fecha mínima de entrega permitida.
 - Calcular `requiere_revision` para cada pedido.
-- Marcar para revisión los pedidos con SKU desconocidos.
+- Resolver SKU únicamente mediante correspondencias verificadas con el catálogo.
+- Marcar para revisión los productos sin SKU identificado.
+
+**Reglas comerciales:**
+
+- Validar productos, modalidades de venta y cantidades mínimas.
+- Consultar las condiciones de precio vigentes.
+- Validar la elegibilidad de cada descuento.
+- Calcular precios y descuentos en el servidor.
+- Validar los combos de productos aliados.
+- No confiar en precios ni descuentos enviados por Gemini o por formularios.
+- No modificar automáticamente cantidades solicitadas para cumplir mínimos.
+- Registrar las excepciones comerciales autorizadas.
+
+**Persistencia:**
+
+- Conservar las condiciones comerciales aplicadas al pedido confirmado.
+- Guardar la fotografía económica histórica por línea.
+- Conservar las tasas de cambio utilizadas en cada pago.
+- Mantener el historial de acciones y autorizaciones.
 - Manejar errores de extracción y validación.
 
-### 11.4 Persona autorizada
+El motor comercial es una responsabilidad de Node.js, pero debe mantenerse separado del módulo de extracción.
+
+### 11.4 Persona autorizada y administración
 
 - Revisar la información extraída.
 - Solicitar aclaraciones cuando corresponda.
 - Confirmar que el pedido corresponde a la solicitud original.
 - Verificar los SKU desconocidos mediante el catálogo oficial.
+- Administrar catálogo, precios, descuentos e inventario.
+- Autorizar excepciones a mínimos de venta, según permisos definidos.
+- Registrar quién autorizó, cuándo y por qué.
 - Aprobar o rechazar según las reglas que defina Green Gold.
 
-## 12. Ejemplos de entrada y salida
+## 12. Requerimientos comerciales de Green Gold
 
-### 12.1 Ejemplo de un pedido
+Los siguientes requerimientos amplían el alcance del sistema, pero no modifican el contrato JSON del extractor v1.1.
+
+### 12.1 Catálogo de productos
+
+El sistema debe manejar productos propios de Green Gold y productos de proveedores aliados.
+
+Cada producto debe identificarse mediante:
+
+- ID interno.
+- SKU único.
+- Nombre comercial.
+- Tipo de producto: `propio` o `aliado`.
+- Proveedor, cuando corresponda.
+- Unidad comercial.
+- Estado `activo` / `inactivo`.
+- Modalidades de venta permitidas.
+- Condiciones comerciales configurables.
+
+Las modalidades deben configurarse individualmente por producto.
+
+Ejemplos:
+
+- Chorizos y salchichas: no admiten venta como pieza completa.
+- Panceta: puede admitir venta entera o rebanada.
+- Paleta de cerdo: puede estar configurada para venta exclusivamente como pieza completa.
+
+Estos ejemplos no sustituyen la configuración definitiva del catálogo.
+
+No todos los productos admiten todas las modalidades de venta ni todos los descuentos.
+
+### 12.2 Precios de productos propios
+
+Los precios de venta mayorista se administrarán en COP (peso colombiano), moneda principal del sistema.
+
+Cada producto podrá tener:
+
+- Precio de venta vigente.
+- Unidad a la que corresponde el precio.
+- Cantidad mínima de venta, configurable individualmente por producto.
+- Fecha de inicio de vigencia.
+- Fecha de fin de vigencia, cuando corresponda.
+- Historial de modificaciones de precio.
+
+Si un pedido incumple el mínimo de venta de un producto:
+
+- No se debe modificar automáticamente la cantidad solicitada.
+- Se debe marcar el producto y el pedido para revisión.
+- Se permitirá una excepción autorizada por una persona con permisos suficientes.
+- Se debe registrar quién autorizó, cuándo y por qué.
+- Se debe conservar la cantidad original solicitada.
+
+### 12.3 Descuentos por producto
+
+Cada producto tendrá su propia configuración para tres tipos de descuento:
+
+**A. Descuento por etiqueta**
+
+Se aplica cuando el producto se solicita en una presentación conjunta con una sola etiqueta, en lugar de presentaciones individuales.
+
+**B. Descuento por pieza completa**
+
+Se aplica cuando el producto se vende como pieza entera, sin el procesamiento habitual.
+
+**C. Descuento por volumen**
+
+Se aplica cuando la cantidad alcanza los umbrales definidos para ese producto.
+
+Cada descuento debe poder configurarse individualmente por producto:
+
+- Habilitado o deshabilitado.
+- Porcentaje de descuento.
+- Condiciones de elegibilidad.
+- Modalidades de venta compatibles.
+- Umbrales de cantidad, cuando corresponda.
+- Vigencia de la regla.
+
+**Reglas de cálculo:**
+
+- Los tres descuentos se suman directamente, no se aplican sucesivamente.
+- Se calculan individualmente por cada línea de producto.
+- La suma acumulada no puede superar el 8% por producto.
+- Los descuentos no aplicables deben estar deshabilitados o no ser elegibles para ese producto.
+- El servidor valida la elegibilidad y calcula los porcentajes.
+- No se debe confiar en descuentos enviados por Gemini ni por formularios.
+- Cada porcentaje debe poder modificarse en la configuración del producto o mediante la administración autorizada de las reglas comerciales.
+
+Ejemplo ilustrativo:
+
+| Concepto | Porcentaje |
+|---|---:|
+| Etiqueta | 2% |
+| Pieza completa | 3% |
+| Volumen | 3% |
+| Total | 8% |
+
+Los porcentajes son ilustrativos, no valores comerciales definitivos.
+
+### 12.4 Historial de precios y descuentos: fotografía económica
+
+Al confirmar un pedido, el sistema debe conservar una fotografía histórica de las condiciones económicas aplicadas a cada línea.
+
+Como mínimo:
+
+- Producto y SKU.
+- Cantidad y unidad.
+- Precio unitario original en COP.
+- Descuento por etiqueta.
+- Descuento por pieza completa.
+- Descuento por volumen.
+- Porcentaje total aplicado.
+- Precio unitario final en COP.
+- Subtotal final de la línea en COP.
+- Identificación de la condición de precio utilizada, cuando corresponda.
+
+Los cambios posteriores en el catálogo, precios o descuentos no deben modificar los pedidos históricos.
+
+La fotografía económica debe conservar los valores aplicados al momento de confirmar el pedido.
+
+### 12.5 Productos de proveedores aliados y combos
+
+Los productos aliados tienen dos modalidades de precio:
+
+**Precio asociado:**
+
+Precio especial aplicable únicamente cuando el producto aliado se vende dentro de un combo elegible con uno o varios productos propios de Green Gold definidos explícitamente.
+
+**Precio público:**
+
+Precio aplicable cuando el producto aliado se vende de forma independiente, sin formar parte de un combo elegible.
+
+Cada regla de combo debe contemplar conceptualmente:
+
+- Producto aliado.
+- Productos propios requeridos.
+- Cantidades o condiciones de elegibilidad.
+- Precio asociado.
+- Vigencia.
+- Estado activo/inactivo.
+
+La relación entre un producto aliado y los productos propios que habilitan su precio asociado debe ser configurable y explícita.
+
+No basta con incluir cualquier producto Green Gold en el pedido para obtener el precio asociado.
+
+La composición exacta de los combos y sus cantidades mínimas están pendientes de definición.
+
+### 12.6 Inventario
+
+El inventario se administrará inicialmente en una hoja de Google Sheets independiente del catálogo de productos.
+
+El modelo debe contemplar su futura sincronización con la base de datos local.
+
+El inventario podrá contemplar:
+
+- Producto.
+- Existencia actual.
+- Cantidad reservada, si se incorpora posteriormente.
+- Fecha y hora de actualización.
+
+No se debe confundir:
+
+- Catálogo y precios.
+- Inventario y existencias.
+- Pedidos y cantidades solicitadas.
+- Cantidades preparadas.
+- Cantidades despachadas.
+
+La reserva automática de inventario queda fuera del alcance inicial del MVP.
+
+### 12.7 Monedas y pagos
+
+La moneda principal de precios y registros comerciales es COP.
+
+Se aceptarán pagos en:
+
+- COP.
+- USD.
+- VES.
+
+Los pagos en USD y VES se calcularán según la tasa de cambio aplicable a la operación.
+
+El modelo futuro de pagos debe permitir:
+
+- Uno o varios pagos por pedido.
+- Pagos parciales.
+- Pagos en monedas diferentes.
+- Moneda recibida.
+- Importe recibido.
+- Tasa de cambio aplicada.
+- Equivalente calculado en COP.
+- Fecha y hora de la operación.
+
+La tasa utilizada debe conservarse para mantener la trazabilidad histórica.
+
+No se debe inventar una fuente de tasas ni asumir una tasa fija.
+
+La fuente oficial de las tasas y la frecuencia de actualización están pendientes de definición.
+
+## 13. Modelo de datos conceptual previsto para S4
+
+Para la sesión S4 se contempla, como mínimo, el diseño conceptual de estas entidades:
+
+- `usuarios`
+- `productos`
+- `condiciones_precio`
+- `reglas_descuento`
+- `reglas_combo`
+- `inventario`
+- `pedidos`
+- `detalle_pedido`
+- `pagos`
+- `historial`
+
+Esta lista es conceptual y no constituye todavía el diseño relacional definitivo.
+
+Las relaciones, claves, restricciones y posibles tablas adicionales se resolverán durante S4.
+
+La entidad `pagos` se incluye como necesidad futura para soportar pagos parciales y diferentes monedas; no implica que su implementación deba adelantarse a la sesión correspondiente.
+
+## 14. Decisiones pendientes con Green Gold
+
+### 14.1 Reglas comerciales
+
+- Composición exacta y cantidades mínimas de los combos de productos aliados.
+- Fuente oficial de las tasas de cambio COP/USD y COP/VES.
+- Frecuencia de actualización de las tasas.
+- Momento en que se fija la tasa para cada pago.
+- Reglas detalladas y umbrales de volumen por producto.
+- Porcentajes definitivos de descuento por producto.
+- Modalidades de venta permitidas para cada SKU.
+- Condiciones exactas de elegibilidad de cada descuento.
+
+### 14.2 Operación y autorizaciones
+
+- Quién puede aprobar pedidos.
+- Quién puede autorizar excepciones a mínimos de venta.
+- Qué evidencia se requiere para considerar un pedido despachado.
+- Quién puede corregir o cancelar despachos.
+- Reglas para pagos parciales y pagos en diferentes monedas.
+
+Estas decisiones no deben ser inventadas durante la implementación.
+
+## 15. Ejemplos de entrada y salida
+
+### 15.1 Ejemplo de un pedido
 
 **Fecha de referencia:** `2026-12-19`  
 **Zona horaria:** `America/Caracas`
@@ -502,7 +818,9 @@ Salida esperada de Gemini, suponiendo que todavía no se dispone de un catálogo
 
 Node.js agregará `requiere_revision: true` a ese pedido mientras los SKU permanezcan sin identificar.
 
-### 12.2 Ejemplo de dos entregas independientes
+Los precios y descuentos no forman parte de esta respuesta. Se resolverán posteriormente mediante el catálogo y el motor comercial.
+
+### 15.2 Ejemplo de dos entregas independientes
 
 **Fecha de referencia:** `2026-12-19`  
 **Zona horaria:** `America/Caracas`
@@ -513,15 +831,19 @@ Mensaje sintético:
 
 «Miguel necesita 3 kilos de jamón cocido para el miércoles y también quiere 2 kilos de mortadela para el viernes. Son dos entregas distintas».
 
-La salida debe contener dos objetos separados dentro de `pedidos`. No se deben combinar los productos en una sola entrega.
+La salida debe contener dos objetos separados dentro de `pedidos`.
+
+No se deben combinar los productos en una sola entrega.
 
 Cada producto debe contener su propiedad `sku`, incluso si su valor es `null`.
 
-## 13. Criterios de aceptación
+Cada pedido tendrá su propia fecha, sus propios productos y su propio resultado de revisión.
 
-La implementación se considerará conforme con esta especificación cuando:
+## 16. Criterios de aceptación
 
-1. El extractor interprete mensajes enviados por promotores.
+La implementación del extractor se considerará conforme con esta especificación cuando:
+
+1. Interprete mensajes enviados por promotores.
 2. Identifique y valide el código del promotor.
 3. Distinga al promotor del cliente.
 4. No atribuya al promotor una identidad inventada por Gemini.
@@ -541,20 +863,29 @@ La implementación se considerará conforme con esta especificación cuando:
 18. Distinga los errores de código inválido y mensaje sin pedido.
 19. Valide la salida mediante Zod.
 20. Mantenga la separación entre extracción, validación y aprobación.
+21. No incluya precios, descuentos ni tasas de cambio en la respuesta de Gemini.
+22. Mantenga separada la extracción del motor comercial.
 
 La calidad de extracción se medirá mediante casos de prueba sintéticos y una evaluación automatizada por campo y por pedido.
 
-## 14. Relación con el desarrollo del proyecto
+Los criterios comerciales se verificarán en las sesiones correspondientes al motor de precios, persistencia y administración.
 
-Esta especificación corresponde principalmente a las sesiones S1, S2 y S3 del plan de aprendizaje.
+## 17. Relación con el desarrollo del proyecto
+
+Esta especificación corresponde principalmente a las sesiones S1, S2 y S3 del plan de aprendizaje, y establece las reglas comerciales que se modelarán en S4.
 
 - **S1:** preparar el entorno y definir la especificación técnica.
 - **S2:** adaptar el prompt, la extracción y la validación; preparar mensajes sintéticos.
 - **S3:** automatizar pruebas, medir precisión por campo y por pedido, implementar caché y reintentos.
+- **S4:** diseñar el modelo de datos con los requerimientos comerciales ampliados.
+- **S5:** implementar persistencia, transacciones y fotografía económica histórica.
+- **S6:** construir el panel mínimo.
+- **S7:** incorporar trazabilidad e historial.
+- **S8:** generar indicadores y exportaciones.
 
-Las funcionalidades de persistencia, interfaz, preparación, despacho y Business Intelligence se desarrollarán en las sesiones posteriores, de acuerdo con `CONTEXT.md`.
+Las funcionalidades de persistencia, interfaz, preparación, despacho, pagos y Business Intelligence se desarrollarán en las sesiones posteriores, de acuerdo con `CONTEXT.md`.
 
-## 15. Principios de implementación
+## 18. Principios de implementación
 
 - No integrar código que no se pueda explicar.
 - Mantener separadas las responsabilidades de extracción, validación y reglas de negocio.
@@ -563,7 +894,11 @@ Las funcionalidades de persistencia, interfaz, preparación, despacho y Business
 - No incorporar funcionalidades fuera del alcance de la sesión en curso.
 - Verificar los cambios y las pruebas antes de integrarlos a la rama principal.
 - Mantener el campo `sku` en todas las versiones futuras de los contratos y estructuras de productos.
+- No inventar reglas comerciales ni resolver decisiones pendientes sin autorización.
+- Conservar la información original solicitada por el cliente.
+- Mantener una fotografía económica histórica de cada pedido confirmado.
+- Registrar las autorizaciones y excepciones comerciales.
 
 ---
 
-**Regla final:** Gemini interpreta; Zod valida; Node.js aplica las reglas y calcula la necesidad de revisión; las personas verifican y autorizan.
+**Regla final:** Gemini interpreta; Zod valida; Node.js aplica las reglas y calcula la necesidad de revisión; el motor comercial calcula precios y descuentos; la base de datos conserva la información y su historial; las personas verifican y autorizan.
