@@ -1,10 +1,10 @@
 # Especificación técnica del extractor de pedidos — Green Gold
 
-**Versión:** 3.3  
+**Versión:** 3.4
 **Contrato del extractor:** v1.1  
 **Proyecto:** Green Gold - Sistema Inteligente de Gestión de Pedidos  
-**Documento relacionado:** `CONTEXT.md` v3.2  
-**Estado:** Especificación técnica y comercial para implementación y pruebas
+**Documento relacionado:** `CONTEXT.md` v5.0
+**Estado:** Especificación técnica y comercial actualizada para S6.0 (arquitectura y contratos aprobados; diseño documental sin implementar)
 
 ---
 
@@ -61,18 +61,22 @@ Los pedidos son enviados por promotores de venta en nombre de sus clientes.
 
 El sistema debe distinguir:
 
-- **Promotor:** persona que envía la solicitud.
+- **Usuario autenticado:** persona que inicia sesión en el sistema web (`USUARIOS`).
+- **Promotor comercial:** persona comercial identificada mediante un código `PRM-XXX` a la que se atribuye el pedido.
+- **Cuenta externa:** cuenta de WhatsApp o Telegram vinculada a un promotor mediante un proceso verificable.
 - **Cliente:** comprador o destinatario del pedido.
+
+Estas identidades no son intercambiables. Nunca debe confundirse al administrador o al operador con el promotor, ni al promotor con el cliente.
 
 ### 3.1 Identificación del promotor
 
-Cada mensaje que se procese como posible pedido debe comenzar con un código de promotor obligatorio.
+> **Nota de evolución (S1–S5 vs. S6):** En la implementación actual de `src/extract.js` (S1–S5), el código `PRM-XXX` se exige al inicio del texto del mensaje. Para S6 (arquitectura aprobada en S6.0, pendiente de implementación en S6.4), la identidad del promotor se resuelve y valida en el servidor según el canal antes de invocar a Gemini, sin confiar en un código escrito libremente en el navegador.
 
 Formato del código:
 
 - Prefijo: `PRM-`.
 - Seguido de tres o más dígitos.
-- Expresión regular aplicada al código extraído: `^PRM-\d{3,}$`.
+- Expresión regular aplicada al código: `^PRM-\d{3,}$`.
 
 Ejemplos válidos:
 
@@ -80,15 +84,25 @@ Ejemplos válidos:
 - `PRM-002`
 - `PRM-1234`
 
-El código debe aparecer al inicio del mensaje. No se debe deducir ni inventar la identidad del promotor.
+#### Reglas de resolución y validación por canal (S6.0)
 
-Node.js valida el código de promotor al inicio del mensaje antes de invocar a Gemini. Si el código está ausente o no cumple el formato establecido, Node.js rechaza el mensaje lanzando el error `PROMOTOR_INVALIDO` sin consumir cuota de API.
+1. **Interfaz web interna (SPA):**
+   - Los usuarios con rol `PROMOTOR` envían mensajes atribuidos exclusivamente a su propia identidad de promotor resuelta desde su sesión autenticada.
+   - Los usuarios con rol `ADMINISTRADOR` pueden realizar **recepción asistida**, seleccionando explícitamente el promotor al que corresponde cada mensaje. La recepción asistida debe registrar tanto el usuario autenticado que la realizó como el promotor seleccionado.
+2. **Canales externos (WhatsApp y Telegram — previstos arquitectónicamente, sin conectores reales en S6 inicial):**
+   - WhatsApp y Telegram requieren vinculaciones independientes y verificables entre la cuenta externa y el promotor.
+   - La primera interacción sin vinculación debe solicitar el código `PRM-XXX` y validar que exista y esté activo antes de vincular.
+   - Mientras la vinculación esté vigente, no se solicita el código en cada mensaje.
+   - Se requiere revalidación cada **30 días** (configurable posteriormente por `ADMINISTRADOR`). Al vencer la revalidación, se bloquean nuevas extracciones y nuevos pedidos hasta validar nuevamente el código; si la validación falla, se mantiene el bloqueo.
+3. **Validación previa a Gemini (todos los canales):**
+   - El código del promotor debe validarse en el servidor (que exista y esté activo) **antes** de llamar a Gemini.
+   - Si el promotor no existe, está inactivo o la vinculación/revalidación externa es inválida, el sistema rechaza el procesamiento (`PROMOTOR_INVALIDO` o código de vinculación correspondiente) sin consumir cuota de API ni crear extracción.
 
-Por su parte, `{ "promotor_codigo": null, "pedidos": [] }` es la respuesta contractual que Gemini debe producir si recibe un mensaje con código inválido o ausente.
+Por su parte, `{ "promotor_codigo": null, "pedidos": [] }` es la respuesta contractual que Gemini debe producir si recibe un mensaje con código inválido o ausente en modo directo.
 
-Gemini debe extraer el código que aparece en el mensaje y Zod debe validar que cumpla el formato establecido. Si Gemini devuelve un `promotor_codigo` distinto al extraído originalmente del mensaje, Node.js:
+Si Gemini devuelve un `promotor_codigo` distinto al código resuelto o extraído originalmente, Node.js:
 
-- Conserva el código de promotor extraído originalmente del mensaje.
+- Conserva el código de promotor resuelto/extraído originalmente.
 - No asigna el pedido al código devuelto por Gemini.
 - Registra una ambigüedad en cada pedido afectado.
 - Marca `requiere_revision: true`.
@@ -515,16 +529,22 @@ Si la respuesta de Gemini no es JSON válido o no cumple el contrato, Node.js de
 
 El motor comercial es una responsabilidad de Node.js, pero debe mantenerse separado del módulo de extracción.
 
-### 11.4 Persona autorizada y administración
+### 11.4 Persona autorizada, roles y administración (actualizado S6.0)
 
-- Revisar la información extraída.
-- Solicitar aclaraciones cuando corresponda.
-- Confirmar que el pedido corresponde a la solicitud original.
-- Verificar los SKU desconocidos mediante el catálogo oficial.
-- Administrar catálogo, precios, descuentos e inventario.
-- Autorizar excepciones a mínimos de venta, según permisos definidos.
-- Registrar quién autorizó, cuándo y por qué.
-- Aprobar o rechazar según las reglas que defina Green Gold.
+- **Separación de flujo:** Recepción -> Validación previa de promotor -> Extracción inmutable (el agente nunca crea pedidos automáticamente) -> Reprocesamiento opcional -> Selección de extracción vigente -> Registro explícito de pedidos.
+- **Reprocesamiento de mensajes:**
+  - `ADMINISTRADOR` y `OPERADOR_OPERACIONES` pueden reprocesar mensajes.
+  - `PROMOTOR` puede reprocesar exclusivamente sus propios mensajes.
+  - Cada reprocesamiento genera una nueva extracción inmutable y nunca registra pedidos automáticamente.
+- **Selección de extracción vigente:**
+  - Solo `ADMINISTRADOR` y `OPERADOR_OPERACIONES` pueden seleccionar o cambiar la extracción vigente (`PROMOTOR` no puede).
+  - Los cambios de selección deben registrarse en `HISTORIAL` y no modifican los pedidos ya registrados.
+- **Registro explícito de pedidos:**
+  - Solo `ADMINISTRADOR` y `OPERADOR_OPERACIONES` pueden registrar pedidos desde la extracción seleccionada vigente, con protección contra duplicados e idempotencia.
+  - El pedido conserva `promotor_codigo` del mensaje original (nunca tomado libremente del navegador) y utiliza exclusivamente los estados ya definidos en el modelo de datos (`BORRADOR`, `PENDIENTE_REVISION`, `APROBADO`, `EN_PREPARACION`, `PARCIALMENTE_DESPACHADO`, `DESPACHADO`, `CANCELADO`), sin introducir estados ni transiciones nuevas.
+- **Gestión operativa y administrativa:**
+  - `OPERADOR_OPERACIONES`: consulta `CLIENTES` y `PRODUCTOS` (sin crear, editar ni desactivar), consulta historial operativo de pedidos/mensajes/extracciones, gestiona vinculaciones externas (WhatsApp/Telegram) y autoriza excepciones según reglas vigentes. No gestiona usuarios, roles ni configuración del sistema.
+  - `ADMINISTRADOR`: gestiona usuarios, roles, clientes, productos, configuración del sistema (incluidos días de revalidación), vinculaciones externas, recepción asistida y autorizaciones.
 
 ## 12. Requerimientos comerciales de Green Gold
 
@@ -882,10 +902,11 @@ Esta especificación corresponde principalmente a las sesiones S1, S2 y S3 del p
 - **S1:** preparar el entorno y definir la especificación técnica.
 - **S2:** adaptar el prompt, la extracción y la validación; preparar mensajes sintéticos.
 - **S3:** automatizar pruebas, medir precisión por campo y por pedido, implementar caché y reintentos.
-- **S4:** diseñar el modelo de datos con los requerimientos comerciales ampliados.
-- **S5:** implementar persistencia, transacciones y fotografía económica histórica.
-- **S6:** construir el panel mínimo.
-- **S7:** incorporar trazabilidad e historial.
+- **S4:** diseñar e implementar el modelo de datos v1.2 en SQLite con los requerimientos comerciales ampliados.
+- **S5:** implementar la capa de persistencia (15 repositorios, transacciones síncronas con `SAVEPOINT` y pruebas automatizadas).
+- **S6.0:** auditoría final, arquitectura objetivo (`apps/api`, `apps/web`, conservando `src/` y `db/`), contratos REST, diseño de migración `1.3.0` y cierre documental (sin implementación de código).
+- **S6 (S6.1–S6.9):** implementar backend Express, migración `1.3.0`, autenticación, recepción, pedidos y frontend React (portales de promotor y administración).
+- **S7:** incorporar trazabilidad e historial operativo ampliado.
 - **S8:** generar indicadores y exportaciones.
 
 Las funcionalidades de persistencia, interfaz, preparación, despacho, pagos y Business Intelligence se desarrollarán en las sesiones posteriores, de acuerdo con `CONTEXT.md`.

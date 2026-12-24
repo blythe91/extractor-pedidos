@@ -1,10 +1,10 @@
 # CONTEXT.md — Green Gold: Sistema Inteligente de Gestión de Pedidos
 
-> **Versión 4.0** · Proyecto técnico: `extractor-pedidos` · Idioma: español · Zona horaria: `America/Caracas`.
+> **Versión 5.0** · Proyecto técnico: `extractor-pedidos` · Idioma: español · Zona horaria: `America/Caracas`.
 >
 > Leer completo antes de proponer cambios. Las secciones están marcadas como **[IMPLEMENTADO]**, **[PROPUESTO]** o **[PENDIENTE DE DECISIÓN]**. No tratar lo propuesto como existente.
 >
-> **Estado general:** S1, S2 y S3 completadas. S4 completada técnicamente: modelo ER v1.2 implementado en SQLite mediante `node:sqlite`, con 21 entidades, migraciones, restricciones, triggers y 89 pruebas automatizadas aprobadas. No se ha realizado todavía el commit de S4.
+> **Estado general:** S1, S2, S3, S4 y S5 completadas e integradas en `main` (`108/108` pruebas automatizadas aprobadas en 10 suites). Fase **S6.0** en cierre documental y de diseño (arquitectura, contratos REST y migración `1.3.0` diseñados; **sin implementación de código**).
 
 ---
 
@@ -19,7 +19,7 @@
 | Restricción | Detalle |
 |---|---|
 | **Costo 0** | Solo herramientas y tiers gratuitos. No activar facturación ni planes de pago. Si un servicio pide tarjeta, detenerse y proponer alternativa gratuita. |
-| **Sin despliegue** | Todo corre en `localhost`. Sin hosting ni autenticación real en esta fase. |
+| **Sin despliegue** | Todo corre en `localhost`. En S1–S5 no existía autenticación; a partir de S6 se incorpora autenticación local real (contraseñas con hash seguro, sesiones persistidas en SQLite, cookies `HttpOnly` y validación de permisos en servidor). |
 | **Datos sintéticos** | El tier gratuito de Gemini puede usar el contenido para mejorar productos de Google. Nunca enviar datos reales de clientes, promotores o pedidos. |
 | **Secretos** | `.env`, `secrets/` y `.cache/` fuera de Git. No pedir ni mostrar API keys. |
 | **Dedicación** | Aproximadamente 4 h/semana (2 sesiones de 2 h). Preferir alcance pequeño y terminado. |
@@ -59,6 +59,24 @@
 - `PROMOTOR`
 
 No confundir identidad individual con rol. Varios usuarios pueden compartir el mismo rol de operador.
+
+### Separación de identidades y matriz de permisos [APROBADO S6.0 — PROPUESTO PARA IMPLEMENTACIÓN]
+
+El sistema distingue tres conceptos no intercambiables:
+
+1. **Usuario del sistema:** persona que inicia sesión (`USUARIOS`).
+2. **Promotor comercial:** persona identificada mediante código `PRM-XXX` a la que se atribuye el pedido.
+3. **Cuenta externa:** cuenta independiente de WhatsApp o Telegram vinculada a un promotor mediante proceso verificable.
+
+Reglas de permisos aprobadas para S6:
+
+- **Recepción en SPA:** `PROMOTOR` envía mensajes atribuidos únicamente a su propia identidad de promotor resuelta desde la sesión; `ADMINISTRADOR` puede realizar recepción asistida seleccionando explícitamente el promotor (registrando tanto el usuario autenticado como el promotor seleccionado, sin confundirse con él). El promotor se valida antes de llamar a Gemini.
+- **Reprocesamiento:** `ADMINISTRADOR` y `OPERADOR_OPERACIONES` pueden reprocesar cualquier mensaje; `PROMOTOR` solo sus propios mensajes. Genera una nueva extracción inmutable y nunca crea pedidos automáticamente.
+- **Selección de extracción vigente:** únicamente `ADMINISTRADOR` y `OPERADOR_OPERACIONES` (`PROMOTOR` no puede). Los cambios se registran en `HISTORIAL` y no modifican pedidos ya registrados.
+- **Registro de pedidos:** únicamente `ADMINISTRADOR` y `OPERADOR_OPERACIONES` desde la extracción seleccionada vigente, conservando `promotor_codigo` del mensaje original, con protección contra duplicados e idempotencia, y usando exclusivamente estados definidos en el modelo (`BORRADOR`, `PENDIENTE_REVISION`, `APROBADO`, `EN_PREPARACION`, `PARCIALMENTE_DESPACHADO`, `DESPACHADO`, `CANCELADO`).
+- **Permisos `OPERADOR_OPERACIONES`:** consulta `CLIENTES` y `PRODUCTOS` (sin crear, editar ni desactivar); consulta únicamente el historial operativo relacionado con pedidos, mensajes y extracciones; reprocesa mensajes; selecciona/cambia extracciones; registra pedidos; gestiona vinculaciones externas (WhatsApp/Telegram); autoriza excepciones. No gestiona usuarios, roles ni configuración del sistema.
+- **Permisos `ADMINISTRADOR`:** gestiona usuarios y roles, clientes y productos, configuración del sistema (incluidos días de revalidación), vinculaciones externas, recepción asistida, selección de extracciones y registro de pedidos.
+- **Vinculaciones y revalidación externa:** WhatsApp y Telegram requieren vinculaciones independientes; la primera interacción sin vinculación solicita `PRM-XXX` y valida existencia/estado activo; revalidación cada **30 días** (configurable por `ADMINISTRADOR`); al vencer o fallar, se bloquean nuevas extracciones y pedidos hasta revalidar. Mientras esté vigente, no se solicita el código en cada mensaje.
 
 **Trazabilidad obligatoria:**
 
@@ -491,6 +509,15 @@ Los eventos anteriores no se sobrescriben ni eliminan.
 - No realizar transformaciones automáticas entre SKU.
 - Mantener separados inventario físico, reservas, reposición pendiente y despacho.
 
+### 7.20 Evolución planificada a v1.3.0 [APROBADO S6.0 — NO IMPLEMENTADO]
+
+Para S6 se aprobó consolidar en una **única migración `1.3.0`** (sin implementar en S6.0):
+
+- **Mensajería y extracciones:** `MENSAJES_RECIBIDOS` (conservando `texto_original` inmutable y selección vigente) y `EXTRACCIONES` (inmutables, append-only), más `PEDIDOS.extraccion_id` (`NULL` para pedidos históricos).
+- **Identidad, autenticación y vinculaciones:** `PROMOTORES`, ampliación de `USUARIOS` (credenciales con hash seguro y asociación opcional a promotor, nunca contraseñas en texto plano), `SESIONES` persistidas en SQLite, `CUENTAS_EXTERNAS_PROMOTOR` (WhatsApp y Telegram independientes, con última validación y próxima revalidación) y configuración del sistema (días de revalidación).
+- **Integridad y trazabilidad:** triggers para garantizar pertenencia de extracción al mensaje, terna coherente de selección (`extraccion_seleccionada_id`, `seleccionada_por_usuario_id`, `fecha_seleccion`), prohibición de seleccionar extracciones fallidas, registro de pedidos solo desde la extracción vigente, inmutabilidad de `texto_original` y `EXTRACCIONES`, y registro obligatorio en `HISTORIAL`.
+- **Pendiente de verificación/incorporación documental en v1.3:** actualizar los diagramas y diccionario de datos en `docs/` (actualmente en v1.2) y generar/actualizar `data/modelo_er_green_gold.json` (actualmente ausente en el repositorio).
+
 ## 8. Tecnología y estructura del proyecto
 
 ### [IMPLEMENTADO]
@@ -608,6 +635,12 @@ SQLite será la fuente de verdad transaccional del MVP. Google Sheets podrá ser
 
 Google Docs no es un sistema transaccional.
 
+### Arquitectura objetivo S6 [APROBADO S6.0 — NO IMPLEMENTADO]
+
+- **Estructura de carpetas:** conservar `src/` (agente) y `db/` (persistencia) en la raíz, e incorporar `apps/api` (backend Express) y `apps/web` (frontend React + Vite).
+- **Canales unificados:** la interfaz web SPA, WhatsApp y Telegram compartirán una única implementación del agente (`src/`), la misma API y la misma base de datos SQLite. Los conectores reales de WhatsApp y Telegram quedan diferidos para fases posteriores a S6 inicial.
+- **Seguridad:** contraseñas con hash seguro (nunca texto plano), sesiones persistidas en SQLite, cookies `HttpOnly` y `Secure` en producción, validación de permisos en el servidor sin confiar en datos enviados libremente por el cliente.
+
 ## 9. Plan de trabajo
 
 Ritmo: dos sesiones de dos horas por semana.
@@ -617,9 +650,10 @@ Ritmo: dos sesiones de dos horas por semana.
 | S1 | Entorno y SPEC inicial | SPEC aprobado | COMPLETADA |
 | S2 | Prompt y extracción para promotores | Extractor y set sintético | COMPLETADA |
 | S3 | Evaluación, caché y reintentos | Evaluador y pruebas | COMPLETADA |
-| S4 | Modelo de datos ampliado e implementación SQLite | Modelo ER, diccionario, DDL, migraciones y pruebas | COMPLETADA TÉCNICAMENTE |
-| S5 | Capa de persistencia SQLite (repositorios y transacciones) | 15 repositorios, transacciones y pruebas aprobadas | COMPLETADA TÉCNICAMENTE |
-| S6 | Panel Express mínimo | Prototipo usable en localhost | PENDIENTE |
+| S4 | Modelo de datos ampliado e implementación SQLite | Modelo ER, diccionario, DDL, migraciones y pruebas | COMPLETADA (en `main`) |
+| S5 | Capa de persistencia SQLite (repositorios y transacciones) | 15 repositorios, transacciones y pruebas aprobadas (`108/108`) | COMPLETADA (en `main`) |
+| S6.0 | Auditoría final, arquitectura, contratos REST y cierre documental | Diseño S6 y actualización de `SPEC.md` y `CONTEXT.md` (sin código) | EN CIERRE |
+| S6.1–S6.9 | Backend Express, migración `1.3.0`, auth, recepción, pedidos y frontend React | Aplicaciones `apps/api` y `apps/web` probadas | PENDIENTE |
 | S7 | Trazabilidad e historial operativo | Flujo con historial completo | PENDIENTE |
 | S8 | Indicadores SQL y exportación CSV | Reporte y retrospectiva | PENDIENTE |
 | S9 (opcional) | Interfaz sobre Sheets: Apps Script o AppSheet | Vista de pedidos y formulario | PENDIENTE |
@@ -679,7 +713,7 @@ El resultado de las pruebas debe volver a verificarse antes de realizar el commi
 
 - Reservas automáticas avanzadas de inventario.
 - Morosidad.
-- Autenticación real.
+- Autenticación real en S1–S5 (incorporada en S6 a nivel local con Express + SQLite; conectores reales de WhatsApp y Telegram quedan fuera de S6 inicial).
 - Máquinas de estado completas por dimensión.
 - Despliegue.
 - Power BI publicado.
@@ -771,4 +805,4 @@ El resultado de las pruebas debe volver a verificarse antes de realizar el commi
 15. Revisar también los archivos sin seguimiento de Git, no solo el resultado de `git diff`.
 16. No implementar conversiones de unidades, tasas, redondeos, reglas de combos ni excepciones comerciales que estén pendientes de decisión.
 
-**Prioridad inmediata:** cerrar formalmente S4 mediante revisión de Git, validación final de los archivos, commit autorizado y eventual merge. Después, planificar S5: persistencia transaccional de pedidos y servicios de negocio, sin adelantar el panel ni implementar decisiones comerciales no aprobadas.
+**Prioridad inmediata:** cerrar formalmente S6.0 mediante revisión y aprobación de la actualización documental (`SPEC.md` y `CONTEXT.md`), antes de iniciar la implementación de S6.1 (esqueleto de `apps/api`) y S6.2 (migración `1.3.0`).
