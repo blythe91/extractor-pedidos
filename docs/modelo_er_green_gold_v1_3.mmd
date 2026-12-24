@@ -82,6 +82,29 @@ erDiagram
         string nombre UK
         boolean activo
     }
+    MENSAJES_RECIBIDOS {
+        int mensaje_id PK
+        int usuario_id FK
+        string canal_origen
+        string texto_original
+        int extraccion_seleccionada_id FK
+        int seleccionada_por_usuario_id FK
+        datetime fecha_seleccion
+        datetime fecha_recepcion
+        string estado
+    }
+    EXTRACCIONES {
+        int extraccion_id PK
+        int mensaje_id FK
+        string version_contrato
+        string version_prompt
+        string modelo
+        string resultado_json
+        string estado
+        string codigo_error
+        string detalle_error
+        datetime fecha_hora
+    }
     PEDIDOS {
         int pedido_id PK
         string codigo_pedido UK
@@ -161,6 +184,10 @@ erDiagram
     PRODUCTOS ||--o{ MODALIDADES_VENTA : ofrece
     PRODUCTOS ||--o{ PRODUCTO_PROVEEDOR : asignacion
     PROVEEDORES ||--o{ PRODUCTO_PROVEEDOR : suministra
+    USUARIOS ||--o{ MENSAJES_RECIBIDOS : envia
+    MENSAJES_RECIBIDOS ||--o{ EXTRACCIONES : reprocesa
+    MENSAJES_RECIBIDOS o|--o| EXTRACCIONES : selecciona_vigente
+    EXTRACCIONES o|--o{ PEDIDOS : origina
     CLIENTES o|--o{ PEDIDOS : realiza
     PEDIDOS ||--|{ DETALLE_PEDIDO : contiene
     PRODUCTOS o|--o{ DETALLE_PEDIDO : identifica
