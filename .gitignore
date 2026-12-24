@@ -16,6 +16,7 @@ data/*.csv
 data/*.json
 data/*.jsonl
 data/*.xlsx
+!data/modelo_er_green_gold_v1_3.json
 *.log
 *.db
 *.db-wal
