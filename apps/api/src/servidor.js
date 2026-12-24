@@ -2,13 +2,42 @@ import "dotenv/config";
 import { pathToFileURL } from "node:url";
 import { crearApp } from "./app.js";
 import { cargarConfiguracionApi } from "./configuracion/index.js";
+import {
+  crearGestorConexion,
+  inicializarBaseDatosApi,
+} from "./servicios/base-datos.js";
 
 /**
- * Inicia el servidor HTTP de la API y registra el cierre ordenado ante señales.
+ * Inicia el servidor HTTP de la API tras inicializar SQLite y registra el cierre ordenado.
  */
-export function iniciarServidor(config = cargarConfiguracionApi()) {
-  const app = crearApp({ config });
-  let cerrando = false;
+export function iniciarServidor(
+  config = cargarConfiguracionApi(),
+  opciones = {}
+) {
+  const gestorDb =
+    opciones.db !== undefined
+      ? crearGestorConexion(opciones.db, { esCompartida: false })
+      : (opciones.inicializarDb ?? inicializarBaseDatosApi)({
+          rutaDb: config.dbRuta,
+        });
+
+  let app;
+  try {
+    app = crearApp({
+      config,
+      db: gestorDb.db,
+      configurarRutasExtra: opciones.configurarRutasExtra,
+    });
+  } catch (error) {
+    try {
+      gestorDb.cerrar();
+    } catch {
+      // No ocultar el error original de creación de la app.
+    }
+    throw error;
+  }
+
+  let promesaCierre = null;
 
   const server = app.listen(config.puerto, config.host, () => {
     const direccion = server.address();
@@ -22,34 +51,76 @@ export function iniciarServidor(config = cargarConfiguracionApi()) {
   server.on("error", (error) => {
     console.error(`[api] Error al iniciar el servidor: ${error.message}`);
     process.exitCode = 1;
+    try {
+      gestorDb.cerrar();
+    } catch (errorCierre) {
+      console.error(
+        `[api] Error al cerrar SQLite tras fallo del servidor: ${errorCierre.message}`
+      );
+    }
   });
 
-  function cerrarOrdenadamente(senal) {
-    if (cerrando) {
-      return;
+  function cerrarOrdenadamente(senal = "MANUAL") {
+    if (promesaCierre) {
+      return promesaCierre;
     }
-    cerrando = true;
+
     console.log(`[api] Señal ${senal} recibida. Cerrando servidor...`);
 
-    const temporizador = setTimeout(() => {
-      console.error("[api] Cierre forzado por tiempo de espera agotado.");
-      process.exit(1);
-    }, 5000);
-    temporizador.unref();
+    promesaCierre = new Promise((resolve) => {
+      const temporizador = setTimeout(() => {
+        console.error("[api] Cierre forzado por tiempo de espera agotado.");
+        try {
+          gestorDb.cerrar();
+        } catch {
+          // Ignorar en cierre forzado.
+        }
+        process.exit(1);
+      }, 5000);
+      temporizador.unref();
 
-    server.close((error) => {
-      clearTimeout(temporizador);
-      if (error) {
-        console.error(`[api] Error durante el cierre del servidor: ${error.message}`);
-        process.exitCode = 1;
-      } else {
-        console.log("[api] Servidor cerrado correctamente.");
-      }
+      server.close((errorServidor) => {
+        clearTimeout(temporizador);
+
+        let errorDb = null;
+        try {
+          gestorDb.cerrar();
+        } catch (error) {
+          errorDb = error;
+          console.error(
+            `[api] Error durante el cierre de SQLite: ${error.message}`
+          );
+        }
+
+        if (errorServidor) {
+          console.error(
+            `[api] Error durante el cierre del servidor: ${errorServidor.message}`
+          );
+          process.exitCode = 1;
+          resolve({ ok: false, error: errorServidor });
+          return;
+        }
+
+        if (errorDb) {
+          process.exitCode = 1;
+          resolve({ ok: false, error: errorDb });
+          return;
+        }
+
+        console.log("[api] Servidor y SQLite cerrados correctamente.");
+        resolve({ ok: true, error: null });
+      });
     });
+
+    return promesaCierre;
   }
 
-  const alRecibirSigint = () => cerrarOrdenadamente("SIGINT");
-  const alRecibirSigterm = () => cerrarOrdenadamente("SIGTERM");
+  const alRecibirSigint = () => {
+    cerrarOrdenadamente("SIGINT");
+  };
+  const alRecibirSigterm = () => {
+    cerrarOrdenadamente("SIGTERM");
+  };
 
   process.once("SIGINT", alRecibirSigint);
   process.once("SIGTERM", alRecibirSigterm);
@@ -59,7 +130,7 @@ export function iniciarServidor(config = cargarConfiguracionApi()) {
     process.removeListener("SIGTERM", alRecibirSigterm);
   });
 
-  return { app, server, cerrarOrdenadamente };
+  return { app, server, db: gestorDb.db, cerrarOrdenadamente };
 }
 
 const esEjecucionDirecta =

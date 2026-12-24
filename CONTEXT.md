@@ -4,7 +4,7 @@
 >
 > Leer completo antes de proponer cambios. Las secciones están marcadas como **[IMPLEMENTADO]**, **[PROPUESTO]** o **[PENDIENTE DE DECISIÓN]**. No tratar lo propuesto como existente.
 >
-> **Estado general:** S1, S2, S3, S4 y S5 completadas e integradas en `main` (`108/108` pruebas automatizadas aprobadas en 10 suites). Fase **S6.0** en cierre documental y de diseño (arquitectura, contratos REST y migración `1.3.0` diseñados; **sin implementación de código**).
+> **Estado general:** S1, S2, S3, S4 y S5 completadas e integradas en `main` (`108/108` pruebas automatizadas aprobadas en 10 suites). Fase **S6.0** cerrada documentalmente; **S6.1** (esqueleto Express) integrada en `S6` (`114/114` pruebas); **S6.2** (integración Express + SQLite) implementada en la rama `S6.2` (`120/120` pruebas aprobadas en 12 suites).
 
 ---
 
@@ -620,6 +620,25 @@ Quedan para futuras sesiones:
 - Procesamiento de pagos.
 - Gestión de pedidos y sus estados.
 
+### 8.4 API Express e integración SQLite (S6.1–S6.2) [IMPLEMENTADO]
+
+Archivos en `apps/api/src/`:
+
+- `configuracion/index.js`: configuración centralizada con Zod (`NODE_ENV`, `PORT`, `API_HOST`, `API_JSON_LIMITE`, `DB_PATH` con valor por defecto `CONFIG.db.ruta`).
+- `servicios/base-datos.js`: gestión del ciclo de vida de SQLite sobre `db/conexion.js` y `db/migraciones.js`:
+  - `inicializarConexionBaseDatos`: abre la base de datos, ejecuta `inicializarBaseDatos(db)` y verifica integridad con `verificarIntegridad(db)`, cerrando el descriptor si falla algún paso.
+  - `inicializarBaseDatosApi`, `obtenerConexionCompartida` y `cerrarBaseDatosApi`: mantienen una única instancia compartida por proceso con cierre idempotente.
+  - `verificarSaludBaseDatos`: ejecuta `SELECT 1 AS ok;` para comprobar disponibilidad real sin invocar a Gemini.
+- `app.js`: `crearApp({ config, db, configurarRutasExtra })` desacoplada del arranque HTTP, sin efectos secundarios al importar.
+- `rutas/index.js` y `controladores/salud.js`: ruta `GET /api/health` que comprueba la conexión SQLite cuando está inyectada (`200` con `baseDatos.estado = "disponible"`, o `503` con `estado = "degradado"` y `baseDatos.estado = "no_disponible"` sin exponer rutas ni detalles internos).
+- `middleware/errores.js`: manejo de rutas inexistentes (`404`) y errores centralizados (`400` JSON inválido, `500` genérico sin trazas).
+- `servidor.js`: `iniciarServidor` inicializa SQLite antes de escuchar en HTTP, inyecta la conexión compartida en `crearApp`, cierra la conexión ante fallos de arranque del servidor y ejecuta cierre ordenado e idempotente ante `SIGINT` y `SIGTERM` esperando el cierre del servidor HTTP antes de cerrar SQLite.
+
+Pruebas automatizadas de la API:
+
+- `test/api.test.js`: estructura inicial de la API Express (6 pruebas).
+- `test/api-sqlite.test.js`: integración Express + SQLite, reutilización de conexión compartida, `/api/health` disponible y no disponible, fallo de inicialización sin levantar HTTP y cierre ordenado con bases temporales aisladas (6 pruebas).
+
 ### Arquitectura prevista
 
 Separar:
@@ -653,7 +672,9 @@ Ritmo: dos sesiones de dos horas por semana.
 | S4 | Modelo de datos ampliado e implementación SQLite | Modelo ER, diccionario, DDL, migraciones y pruebas | COMPLETADA (en `main`) |
 | S5 | Capa de persistencia SQLite (repositorios y transacciones) | 15 repositorios, transacciones y pruebas aprobadas (`108/108`) | COMPLETADA (en `main`) |
 | S6.0 | Auditoría final, arquitectura, contratos REST y cierre documental | Diseño S6 y actualización de `SPEC.md` y `CONTEXT.md` (sin código) | EN CIERRE |
-| S6.1–S6.9 | Backend Express, migración `1.3.0`, auth, recepción, pedidos y frontend React | Aplicaciones `apps/api` y `apps/web` probadas | PENDIENTE |
+| S6.1 | Esqueleto de `apps/api` (Express, Zod, `/api/health`, errores, cierre ordenado) | API base probada (`114/114`) | COMPLETADA (en `S6`) |
+| S6.2 | Integración de Express con SQLite (ciclo de vida, conexión compartida, salud y cierre) | API integrada con SQLite (`120/120`) | IMPLEMENTADA (en rama `S6.2`) |
+| S6.3–S6.9 | Migración `1.3.0`, auth, recepción, pedidos y frontend React | Aplicaciones `apps/api` y `apps/web` probadas | PENDIENTE |
 | S7 | Trazabilidad e historial operativo | Flujo con historial completo | PENDIENTE |
 | S8 | Indicadores SQL y exportación CSV | Reporte y retrospectiva | PENDIENTE |
 | S9 (opcional) | Interfaz sobre Sheets: Apps Script o AppSheet | Vista de pedidos y formulario | PENDIENTE |

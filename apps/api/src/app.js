@@ -11,13 +11,18 @@ import { crearEnrutadorApi } from "./rutas/index.js";
  */
 export function crearApp({
   config = cargarConfiguracionApi(),
+  db,
   configurarRutasExtra,
 } = {}) {
   const app = express();
 
   app.disable("x-powered-by");
+  if (db !== undefined) {
+    app.locals.db = db;
+  }
+
   app.use(express.json({ limit: config.limiteJson }));
-  app.use(config.prefijoRutas, crearEnrutadorApi(config));
+  app.use(config.prefijoRutas, crearEnrutadorApi(config, { db }));
 
   if (typeof configurarRutasExtra === "function") {
     configurarRutasExtra(app);

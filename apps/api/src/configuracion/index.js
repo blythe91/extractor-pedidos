@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CONFIG } from "../../../../src/config.js";
 
 const esquemaConfiguracionApi = z.object({
   NODE_ENV: z
@@ -30,6 +31,15 @@ const esquemaConfiguracionApi = z.object({
       .min(1, "API_JSON_LIMITE no puede estar vacío.")
       .default("100kb")
   ),
+  DB_PATH: z.preprocess(
+    (valor) =>
+      typeof valor === "string" && valor.trim() === "" ? undefined : valor,
+    z
+      .string()
+      .trim()
+      .min(1, "DB_PATH no puede estar vacío.")
+      .default(CONFIG.db.ruta)
+  ),
 });
 
 /**
@@ -41,6 +51,7 @@ export function cargarConfiguracionApi(env = process.env) {
     PORT: env.PORT,
     API_HOST: env.API_HOST,
     API_JSON_LIMITE: env.API_JSON_LIMITE,
+    DB_PATH: env.DB_PATH,
   });
 
   if (!resultado.success) {
@@ -57,5 +68,6 @@ export function cargarConfiguracionApi(env = process.env) {
     puerto: resultado.data.PORT,
     prefijoRutas: "/api",
     limiteJson: resultado.data.API_JSON_LIMITE,
+    dbRuta: resultado.data.DB_PATH,
   });
 }
