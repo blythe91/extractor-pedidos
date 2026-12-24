@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "start": "node src/hola.js",
-    "api": "node apps/api/src/servidor.js"
+    "api": "node apps/api/src/servidor.js",
+    "crear-admin": "node apps/api/src/scripts/crear-admin.js"
   },
   "keywords": [],
   "author": "",

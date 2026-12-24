@@ -40,7 +40,25 @@ const esquemaConfiguracionApi = z.object({
       .min(1, "DB_PATH no puede estar vacío.")
       .default(CONFIG.db.ruta)
   ),
+  API_ORIGENES_PERMITIDOS: z.preprocess(
+    (valor) =>
+      typeof valor === "string" && valor.trim() === "" ? undefined : valor,
+    z.string().trim().optional()
+  ),
 });
+
+function calcularOrigenesPorDefecto(entorno, host, puerto) {
+  if (entorno === "production") {
+    return Object.freeze([`https://${host}:${puerto}`, `http://${host}:${puerto}`]);
+  }
+  return Object.freeze([
+    `http://${host}:${puerto}`,
+    `http://localhost:${puerto}`,
+    `http://127.0.0.1:${puerto}`,
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+  ]);
+}
 
 /**
  * Carga y valida la configuración centralizada de la API Express.
@@ -52,6 +70,7 @@ export function cargarConfiguracionApi(env = process.env) {
     API_HOST: env.API_HOST,
     API_JSON_LIMITE: env.API_JSON_LIMITE,
     DB_PATH: env.DB_PATH,
+    API_ORIGENES_PERMITIDOS: env.API_ORIGENES_PERMITIDOS,
   });
 
   if (!resultado.success) {
@@ -61,6 +80,18 @@ export function cargarConfiguracionApi(env = process.env) {
     throw new Error(`Configuración inválida de la API: ${detalles}`);
   }
 
+  const origenesPermitidos = resultado.data.API_ORIGENES_PERMITIDOS
+    ? Object.freeze(
+        resultado.data.API_ORIGENES_PERMITIDOS.split(",")
+          .map((o) => o.trim())
+          .filter(Boolean)
+      )
+    : calcularOrigenesPorDefecto(
+        resultado.data.NODE_ENV,
+        resultado.data.API_HOST,
+        resultado.data.PORT
+      );
+
   return Object.freeze({
     nombre: "extractor-pedidos-api",
     entorno: resultado.data.NODE_ENV,
@@ -69,5 +100,11 @@ export function cargarConfiguracionApi(env = process.env) {
     prefijoRutas: "/api",
     limiteJson: resultado.data.API_JSON_LIMITE,
     dbRuta: resultado.data.DB_PATH,
+    origenesPermitidos,
+    duracionSesionSegundos: 8 * 60 * 60,
+    rateLimitLogin: Object.freeze({
+      maxIntentos: 10,
+      ventanaMs: 15 * 60 * 1000,
+    }),
   });
 }

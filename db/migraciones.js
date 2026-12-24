@@ -1,10 +1,20 @@
-import { DDL_ESQUEMA_V1_2, VERSION_ESQUEMA } from "./esquema.js";
+import {
+  DDL_ESQUEMA_V1_2,
+  DDL_ESQUEMA_V1_3,
+  VERSION_ESQUEMA,
+} from "./esquema.js";
 
 const MIGRACIONES = [
   {
-    version: VERSION_ESQUEMA,
+    version: "1.2.0",
     descripcion: "Esquema inicial Green Gold v1.2 (21 entidades, índices y triggers)",
     sql: DDL_ESQUEMA_V1_2,
+  },
+  {
+    version: VERSION_ESQUEMA,
+    descripcion:
+      "Evolución Green Gold v1.3 (identidad, sesiones, vinculaciones externas, mensajería y extracciones)",
+    sql: DDL_ESQUEMA_V1_3,
   },
 ];
 

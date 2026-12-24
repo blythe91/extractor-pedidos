@@ -99,6 +99,7 @@ export function crearRepositorioPedidos(db) {
     notas = null,
     ambiguedades = null,
     faltantes = null,
+    extraccion_id = null,
   }) {
     const res = db
       .prepare(
@@ -106,8 +107,8 @@ export function crearRepositorioPedidos(db) {
           codigo_pedido, promotor_codigo, cliente_id, cliente_nombre_snapshot,
           cliente_telefono_snapshot, fecha_pedido, fecha_entrega, hora_entrega,
           direccion_entrega_snapshot, modalidad_entrega, metodo_pago_preferido,
-          estado, notas, ambiguedades, faltantes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
+          estado, notas, ambiguedades, faltantes, extraccion_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
       )
       .run(
         codigo_pedido,
@@ -124,7 +125,8 @@ export function crearRepositorioPedidos(db) {
         estado,
         notas ?? null,
         ambiguedades ?? null,
-        faltantes ?? null
+        faltantes ?? null,
+        extraccion_id ?? null
       );
 
     return buscarPorId(Number(res.lastInsertRowid));

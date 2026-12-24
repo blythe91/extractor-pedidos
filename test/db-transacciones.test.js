@@ -25,6 +25,47 @@ function crearDbTemp() {
   };
 }
 
+function crearExtraccionVigente(db, codigoPromotor = "PRM-001") {
+  let prom = db
+    .prepare("SELECT promotor_id FROM PROMOTORES WHERE codigo_promotor = ?;")
+    .get(codigoPromotor);
+  if (!prom) {
+    const res = db
+      .prepare(
+        "INSERT INTO PROMOTORES (codigo_promotor, nombre, activo, creado_en) VALUES (?, ?, 1, '2026-12-23T00:00:00Z');"
+      )
+      .run(codigoPromotor, `Promotor ${codigoPromotor}`);
+    prom = { promotor_id: Number(res.lastInsertRowid) };
+  }
+  let admin = db
+    .prepare("SELECT usuario_id FROM USUARIOS WHERE rol = 'ADMINISTRADOR' AND activo = 1 LIMIT 1;")
+    .get();
+  if (!admin) {
+    const res = db
+      .prepare("INSERT INTO USUARIOS (nombre, rol, activo) VALUES ('Admin Fixture', 'ADMINISTRADOR', 1);")
+      .run();
+    admin = { usuario_id: Number(res.lastInsertRowid) };
+  }
+  const msgId = Number(
+    db
+      .prepare(
+        "INSERT INTO MENSAJES_RECIBIDOS (canal, promotor_id, recibido_por_usuario_id, texto_original, referencia_temporal, recibido_en) VALUES ('SPA', ?, ?, 'Pedido fixture', '2026-12-23', '2026-12-23T00:00:00Z');"
+      )
+      .run(prom.promotor_id, admin.usuario_id).lastInsertRowid
+  );
+  const extId = Number(
+    db
+      .prepare(
+        "INSERT INTO EXTRACCIONES (mensaje_id, estado, modelo_ia, resultado_json, solicitada_por_usuario_id, creada_en) VALUES (?, 'EXITOSA', 'gemini-3.5-flash-lite', '{}', ?, '2026-12-23T00:00:01Z');"
+      )
+      .run(msgId, admin.usuario_id).lastInsertRowid
+  );
+  db.prepare(
+    "UPDATE MENSAJES_RECIBIDOS SET extraccion_seleccionada_id = ?, seleccionada_por_usuario_id = ?, fecha_seleccion = '2026-12-23T00:00:02Z' WHERE mensaje_id = ?;"
+  ).run(extId, admin.usuario_id, msgId);
+  return extId;
+}
+
 describe("Mecanismo de transacciones (db/transacciones.js)", () => {
   it("1. transacción exitosa persiste todos los registros y devuelve el resultado", () => {
     const ctx = crearDbTemp();
@@ -34,6 +75,7 @@ describe("Mecanismo de transacciones (db/transacciones.js)", () => {
       const pedidos = crearRepositorioPedidos(ctx.db);
       const historial = crearRepositorioHistorial(ctx.db);
 
+      const extId = crearExtraccionVigente(ctx.db, "PRM-001");
       const res = ejecutarTransaccion(ctx.db, () => {
         const usr = usuarios.crear({ nombre: "Admin Tx", rol: "ADMINISTRADOR" });
         const cli = clientes.crear({ codigo_cliente: "CLI-TX-1", nombre: "Cliente Tx" });
@@ -43,6 +85,7 @@ describe("Mecanismo de transacciones (db/transacciones.js)", () => {
           cliente_id: cli.cliente_id,
           fecha_pedido: "2026-12-23",
           estado: "BORRADOR",
+          extraccion_id: extId,
         });
         pedidos.agregarDetalle({
           pedido_id: ped.pedido_id,

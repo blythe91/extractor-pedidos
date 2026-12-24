@@ -30,7 +30,26 @@ function construirActualizacion(cambios, camposPermitidos) {
   return { asignaciones, valores };
 }
 
-const CAMPOS_ACTUALIZABLES = new Set(["nombre", "rol", "activo"]);
+const CAMPOS_ACTUALIZABLES = new Set([
+  "nombre",
+  "rol",
+  "activo",
+  "username",
+  "password_hash",
+  "promotor_id",
+  "actualizado_en",
+]);
+
+const COLUMNAS_SEGURAS = `
+  u.usuario_id,
+  u.nombre,
+  u.rol,
+  u.activo,
+  u.username,
+  u.promotor_id,
+  u.actualizado_en,
+  p.codigo_promotor AS promotor_codigo
+`;
 
 /**
  * Repositorio de acceso a datos para la tabla USUARIOS.
@@ -40,15 +59,57 @@ export function crearRepositorioUsuarios(db) {
 
   function buscarPorId(usuarioId) {
     return (
-      db.prepare("SELECT * FROM USUARIOS WHERE usuario_id = ?;").get(usuarioId) ??
-      null
+      db
+        .prepare(
+          `SELECT ${COLUMNAS_SEGURAS}
+           FROM USUARIOS u
+           LEFT JOIN PROMOTORES p ON p.promotor_id = u.promotor_id
+           WHERE u.usuario_id = ?;`
+        )
+        .get(usuarioId) ?? null
     );
   }
 
-  function crear({ nombre, rol, activo = 1 }) {
+  function buscarPorUsernameConCredenciales(username) {
+    if (typeof username !== "string" || username.trim() === "") {
+      return null;
+    }
+    return (
+      db
+        .prepare(
+          `SELECT u.*, p.codigo_promotor AS promotor_codigo, p.activo AS promotor_activo
+           FROM USUARIOS u
+           LEFT JOIN PROMOTORES p ON p.promotor_id = u.promotor_id
+           WHERE lower(trim(u.username)) = lower(trim(?));`
+        )
+        .get(username) ?? null
+    );
+  }
+
+  function crear({
+    nombre,
+    rol,
+    activo = 1,
+    username = null,
+    password_hash = null,
+    promotor_id = null,
+    actualizado_en = null,
+  }) {
     const res = db
-      .prepare("INSERT INTO USUARIOS (nombre, rol, activo) VALUES (?, ?, ?);")
-      .run(nombre, rol, activo);
+      .prepare(
+        `INSERT INTO USUARIOS (
+          nombre, rol, activo, username, password_hash, promotor_id, actualizado_en
+        ) VALUES (?, ?, ?, ?, ?, ?, ?);`
+      )
+      .run(
+        nombre,
+        rol,
+        activo,
+        username ?? null,
+        password_hash ?? null,
+        promotor_id ?? null,
+        actualizado_en ?? null
+      );
 
     return buscarPorId(Number(res.lastInsertRowid));
   }
@@ -58,23 +119,30 @@ export function crearRepositorioUsuarios(db) {
     const params = [];
 
     if (rol !== undefined) {
-      condiciones.push("rol = ?");
+      condiciones.push("u.rol = ?");
       params.push(rol);
     }
 
     if (activo !== undefined) {
-      condiciones.push("activo = ?");
+      condiciones.push("u.activo = ?");
       params.push(activo ? 1 : 0);
     }
 
     if (busqueda !== undefined && String(busqueda).trim() !== "") {
-      condiciones.push("nombre LIKE ?");
-      params.push(`%${String(busqueda).trim()}%`);
+      condiciones.push("(u.nombre LIKE ? OR u.username LIKE ?)");
+      const patron = `%${String(busqueda).trim()}%`;
+      params.push(patron, patron);
     }
 
     const where = condiciones.length > 0 ? `WHERE ${condiciones.join(" AND ")}` : "";
     return db
-      .prepare(`SELECT * FROM USUARIOS ${where} ORDER BY usuario_id ASC;`)
+      .prepare(
+        `SELECT ${COLUMNAS_SEGURAS}
+         FROM USUARIOS u
+         LEFT JOIN PROMOTORES p ON p.promotor_id = u.promotor_id
+         ${where}
+         ORDER BY u.usuario_id ASC;`
+      )
       .all(...params);
   }
 
@@ -108,6 +176,7 @@ export function crearRepositorioUsuarios(db) {
   return {
     crear,
     buscarPorId,
+    buscarPorUsernameConCredenciales,
     listar,
     listarPorRol,
     actualizar,

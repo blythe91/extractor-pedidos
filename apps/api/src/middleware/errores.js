@@ -35,7 +35,10 @@ export function manejarErrorCentralizado(err, _req, res, next) {
       ? err.status
       : 500;
 
-  if (status >= 400 && status < 500 && err?.exponer === true) {
+  if (status >= 400 && status < 600 && err?.exponer === true) {
+    if (err.retryAfter !== undefined) {
+      res.set("Retry-After", String(err.retryAfter));
+    }
     return res.status(status).json({
       ok: false,
       error: {

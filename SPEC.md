@@ -88,7 +88,7 @@ Ejemplos válidos:
 
 1. **Interfaz web interna (SPA):**
    - Los usuarios con rol `PROMOTOR` envían mensajes atribuidos exclusivamente a su propia identidad de promotor resuelta desde su sesión autenticada.
-   - Los usuarios con rol `ADMINISTRADOR` pueden realizar **recepción asistida**, seleccionando explícitamente el promotor al que corresponde cada mensaje. La recepción asistida debe registrar tanto el usuario autenticado que la realizó como el promotor seleccionado.
+   - Los usuarios con rol `ADMINISTRADOR` y `OPERADOR_OPERACIONES` pueden realizar **recepción asistida** (actualizado en cierre S6.3, D2), seleccionando explícitamente el promotor al que corresponde cada mensaje. La recepción asistida debe registrar tanto el usuario autenticado que la realizó como el promotor seleccionado.
 2. **Canales externos (WhatsApp y Telegram — previstos arquitectónicamente, sin conectores reales en S6 inicial):**
    - WhatsApp y Telegram requieren vinculaciones independientes y verificables entre la cuenta externa y el promotor.
    - La primera interacción sin vinculación debe solicitar el código `PRM-XXX` y validar que exista y esté activo antes de vincular.
@@ -536,15 +536,18 @@ El motor comercial es una responsabilidad de Node.js, pero debe mantenerse separ
   - `ADMINISTRADOR` y `OPERADOR_OPERACIONES` pueden reprocesar mensajes.
   - `PROMOTOR` puede reprocesar exclusivamente sus propios mensajes.
   - Cada reprocesamiento genera una nueva extracción inmutable y nunca registra pedidos automáticamente.
-- **Selección de extracción vigente:**
-  - Solo `ADMINISTRADOR` y `OPERADOR_OPERACIONES` pueden seleccionar o cambiar la extracción vigente (`PROMOTOR` no puede).
+- **Selección de extracción vigente (política pendiente de implementación en S6.3/S6.4):**
+  - **Extracción vigente del mensaje (`MENSAJES_RECIBIDOS.extraccion_seleccionada_id`):** es la extracción seleccionada actualmente por un usuario autenticado, **activo** (`activo = 1`) y con rol `ADMINISTRADOR` u `OPERADOR_OPERACIONES` (`PROMOTOR` no puede). El backend/servicio debe verificar el estado activo y el rol antes de ejecutar la selección (un usuario desactivado no puede seleccionar extracciones aunque conserve el rol). Debe pertenecer al mensaje, estar en estado `EXITOSA` y puede cambiar al reprocesar; cambiarla solo afecta a pedidos futuros y nunca modifica pedidos existentes.
   - Los cambios de selección deben registrarse en `HISTORIAL` y no modifican los pedidos ya registrados.
-- **Registro explícito de pedidos:**
-  - Solo `ADMINISTRADOR` y `OPERADOR_OPERACIONES` pueden registrar pedidos desde la extracción seleccionada vigente, con protección contra duplicados e idempotencia.
+- **Registro explícito de pedidos y extracción de origen permanente (actualizado con cierre C3 — pendiente de implementación):**
+  - Solo `ADMINISTRADOR` y `OPERADOR_OPERACIONES` pueden registrar pedidos desde la extracción seleccionada vigente, con protección contra duplicados e idempotencia, dentro de una transacción.
+  - **Extracción de origen del pedido (`PEDIDOS.extraccion_id`):** es la extracción vigente utilizada al momento de crear el pedido; representa su procedencia histórica, es **permanente e inmutable** una vez asignada, no requiere seguir siendo la extracción vigente del mensaje tras reprocesamientos posteriores y no puede sustituirse ni eliminarse.
   - El pedido conserva `promotor_codigo` del mensaje original (nunca tomado libremente del navegador) y utiliza exclusivamente los estados ya definidos en el modelo de datos (`BORRADOR`, `PENDIENTE_REVISION`, `APROBADO`, `EN_PREPARACION`, `PARCIALMENTE_DESPACHADO`, `DESPACHADO`, `CANCELADO`), sin introducir estados ni transiciones nuevas.
-- **Gestión operativa y administrativa:**
-  - `OPERADOR_OPERACIONES`: consulta `CLIENTES` y `PRODUCTOS` (sin crear, editar ni desactivar), consulta historial operativo de pedidos/mensajes/extracciones, gestiona vinculaciones externas (WhatsApp/Telegram) y autoriza excepciones según reglas vigentes. No gestiona usuarios, roles ni configuración del sistema.
-  - `ADMINISTRADOR`: gestiona usuarios, roles, clientes, productos, configuración del sistema (incluidos días de revalidación), vinculaciones externas, recepción asistida y autorizaciones.
+  - **Invariante de integridad `PEDIDOS`–`EXTRACCIONES`–`PROMOTORES` (C3, pendiente de implementación en migración `1.3.0`):** en `INSERT`, todo pedido nuevo debe tener `extraccion_id` no nulo correspondiente a la extracción vigente, seleccionada y `EXITOSA` del mismo promotor. En `UPDATE OF extraccion_id, promotor_codigo` sobre pedidos con `extraccion_id` asignado, se prohíbe cambiar o eliminar `extraccion_id` y se prohíbe cambiar `promotor_codigo` si rompe la correspondencia histórica con el promotor del mensaje de origen (sin exigir que esa extracción siga seleccionada actualmente). Los pedidos históricos v1.2 con `extraccion_id = NULL` conservan compatibilidad sin exigir extracción retroactiva ni asignación automática.
+- **Gestión operativa y administrativa (actualizado con cierre S6.3 D2–D6):**
+  - `PROMOTOR`: consulta `CLIENTES` y `PRODUCTOS` (política de acceso **pendiente de implementación** en el backend: solo lectura de registros **activos** con proyección explícita de columnas permitidas por rol en el servidor — en `CLIENTES` solo `cliente_id`, `codigo_cliente`, `nombre`, `activo`, ocultando `telefono`, `direccion_predeterminada` y `notas`; en `PRODUCTOS` solo `producto_id`, `sku`, `familia_id`, `nombre_comercial`, `descripcion`, `unidad_inventario`, `cantidad_minima`, `activo`, ocultando `tipo_producto`, proveedores, precios/costos, descuentos e inventario; con pruebas HTTP que verifiquen presencia de campos autorizados y ausencia de restringidos), consulta sus propios pedidos (`PEDIDOS`) y su propio historial (`MENSAJES_RECIBIDOS`, `EXTRACCIONES` y `PEDIDOS` asociados a su promotor, filtrado en servidor). No consulta pedidos de otros promotores, no selecciona extracción vigente, no registra pedidos ni autoriza excepciones.
+  - `OPERADOR_OPERACIONES`: realiza recepción asistida seleccionando promotor, consulta `CLIENTES` y `PRODUCTOS` (sin crear, editar ni desactivar), consulta el historial completo de operaciones del sistema (`HISTORIAL`), reprocesa mensajes, selecciona/cambia extracciones, registra pedidos, gestiona vinculaciones externas (WhatsApp/Telegram) y autoriza excepciones según reglas vigentes. No gestiona usuarios, roles ni configuración del sistema.
+  - `ADMINISTRADOR`: gestiona usuarios, roles, sesiones activas (cierre de cualquier sesión), promotores, clientes, productos, configuración del sistema (incluidos días de revalidación), vinculaciones externas, recepción asistida, historial completo y autorizaciones.
 
 ## 12. Requerimientos comerciales de Green Gold
 

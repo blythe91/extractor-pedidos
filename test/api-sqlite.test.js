@@ -43,7 +43,7 @@ describe("API Express + SQLite — Integración S6.2", () => {
       const gestor = inicializarConexionBaseDatos({ rutaDb });
       try {
         assert.equal(gestor.integridad.ok, true);
-        assert.equal(gestor.versionEsquema, "1.2.0");
+        assert.equal(gestor.versionEsquema, "1.3.0");
 
         const tablas = gestor.db
           .prepare(

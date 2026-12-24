@@ -25,6 +25,47 @@ function crearDbTemporal() {
   };
 }
 
+function crearExtraccionVigente(db, codigoPromotor = "PRM-001") {
+  let prom = db
+    .prepare("SELECT promotor_id FROM PROMOTORES WHERE codigo_promotor = ?;")
+    .get(codigoPromotor);
+  if (!prom) {
+    const res = db
+      .prepare(
+        "INSERT INTO PROMOTORES (codigo_promotor, nombre, activo, creado_en) VALUES (?, ?, 1, '2026-12-23T00:00:00Z');"
+      )
+      .run(codigoPromotor, `Promotor ${codigoPromotor}`);
+    prom = { promotor_id: Number(res.lastInsertRowid) };
+  }
+  let admin = db
+    .prepare("SELECT usuario_id FROM USUARIOS WHERE rol = 'ADMINISTRADOR' AND activo = 1 LIMIT 1;")
+    .get();
+  if (!admin) {
+    const res = db
+      .prepare("INSERT INTO USUARIOS (nombre, rol, activo) VALUES ('Admin Fixture', 'ADMINISTRADOR', 1);")
+      .run();
+    admin = { usuario_id: Number(res.lastInsertRowid) };
+  }
+  const msgId = Number(
+    db
+      .prepare(
+        "INSERT INTO MENSAJES_RECIBIDOS (canal, promotor_id, recibido_por_usuario_id, texto_original, referencia_temporal, recibido_en) VALUES ('SPA', ?, ?, 'Pedido fixture', '2026-12-23', '2026-12-23T00:00:00Z');"
+      )
+      .run(prom.promotor_id, admin.usuario_id).lastInsertRowid
+  );
+  const extId = Number(
+    db
+      .prepare(
+        "INSERT INTO EXTRACCIONES (mensaje_id, estado, modelo_ia, resultado_json, solicitada_por_usuario_id, creada_en) VALUES (?, 'EXITOSA', 'gemini-3.5-flash-lite', '{}', ?, '2026-12-23T00:00:01Z');"
+      )
+      .run(msgId, admin.usuario_id).lastInsertRowid
+  );
+  db.prepare(
+    "UPDATE MENSAJES_RECIBIDOS SET extraccion_seleccionada_id = ?, seleccionada_por_usuario_id = ?, fecha_seleccion = '2026-12-23T00:00:02Z' WHERE mensaje_id = ?;"
+  ).run(extId, admin.usuario_id, msgId);
+  return extId;
+}
+
 function insertarBaseMinima(db) {
   const famRes = db
     .prepare(
@@ -156,14 +197,15 @@ describe("Esquema SQLite Green Gold v1.2", () => {
   it("5. permite pedidos sin cliente confirmado (cliente_id = NULL) conservando snapshots", () => {
     const ctx = crearDbTemporal();
     try {
+      const extId = crearExtraccionVigente(ctx.db, "PRM-001");
       const res = ctx.db
         .prepare(
           `INSERT INTO PEDIDOS (
              codigo_pedido, promotor_codigo, cliente_id, cliente_nombre_snapshot,
-             fecha_pedido, estado
-           ) VALUES ('PED-001', 'PRM-001', NULL, 'Cliente Provisional', '2026-12-23', 'PENDIENTE_REVISION');`
+             fecha_pedido, estado, extraccion_id
+           ) VALUES ('PED-001', 'PRM-001', NULL, 'Cliente Provisional', '2026-12-23', 'PENDIENTE_REVISION', ?);`
         )
-        .run();
+        .run(extId);
 
       const pedido = ctx.db
         .prepare("SELECT * FROM PEDIDOS WHERE pedido_id = ?;")
@@ -353,12 +395,13 @@ describe("Esquema SQLite Green Gold v1.2", () => {
     const ctx = crearDbTemporal();
     try {
       const { productoPropioId, almacenId } = insertarBaseMinima(ctx.db);
+      const extId = crearExtraccionVigente(ctx.db, "PRM-001");
       const pedidoId = Number(
         ctx.db
           .prepare(
-            "INSERT INTO PEDIDOS (codigo_pedido, promotor_codigo, fecha_pedido, estado) VALUES ('PED-COMP-1', 'PRM-001', '2026-12-23', 'APROBADO');"
+            "INSERT INTO PEDIDOS (codigo_pedido, promotor_codigo, fecha_pedido, estado, extraccion_id) VALUES ('PED-COMP-1', 'PRM-001', '2026-12-23', 'APROBADO', ?);"
           )
-          .run().lastInsertRowid
+          .run(extId).lastInsertRowid
       );
       const detalleId = Number(
         ctx.db
@@ -422,12 +465,13 @@ describe("Esquema SQLite Green Gold v1.2", () => {
           )
           .run(productoPropioId).lastInsertRowid
       );
+      const extId = crearExtraccionVigente(ctx.db, "PRM-002");
       const pedidoId = Number(
         ctx.db
           .prepare(
-            "INSERT INTO PEDIDOS (codigo_pedido, promotor_codigo, fecha_pedido, estado) VALUES ('PED-CONV-1', 'PRM-002', '2026-12-23', 'PENDIENTE_REVISION');"
+            "INSERT INTO PEDIDOS (codigo_pedido, promotor_codigo, fecha_pedido, estado, extraccion_id) VALUES ('PED-CONV-1', 'PRM-002', '2026-12-23', 'PENDIENTE_REVISION', ?);"
           )
-          .run().lastInsertRowid
+          .run(extId).lastInsertRowid
       );
       const detalleId = Number(
         ctx.db
@@ -698,12 +742,13 @@ describe("Esquema SQLite Green Gold v1.2", () => {
           .prepare("INSERT INTO USUARIOS (nombre, rol) VALUES ('Promotor Uno', 'PROMOTOR');")
           .run().lastInsertRowid
       );
+      const extId = crearExtraccionVigente(ctx.db, "PRM-001");
       const pedidoId = Number(
         ctx.db
           .prepare(
-            "INSERT INTO PEDIDOS (codigo_pedido, promotor_codigo, fecha_pedido, estado) VALUES ('PED-EXC-1', 'PRM-001', '2026-12-23', 'PENDIENTE_REVISION');"
+            "INSERT INTO PEDIDOS (codigo_pedido, promotor_codigo, fecha_pedido, estado, extraccion_id) VALUES ('PED-EXC-1', 'PRM-001', '2026-12-23', 'PENDIENTE_REVISION', ?);"
           )
-          .run().lastInsertRowid
+          .run(extId).lastInsertRowid
       );
 
       assert.throws(() => {
@@ -724,12 +769,13 @@ describe("Esquema SQLite Green Gold v1.2", () => {
     const ctx = crearDbTemporal();
     try {
       const { usuarioId } = insertarBaseMinima(ctx.db);
+      const extId = crearExtraccionVigente(ctx.db, "PRM-001");
       const pedidoId = Number(
         ctx.db
           .prepare(
-            "INSERT INTO PEDIDOS (codigo_pedido, promotor_codigo, fecha_pedido, estado) VALUES ('PED-PAG-1', 'PRM-001', '2026-12-23', 'APROBADO');"
+            "INSERT INTO PEDIDOS (codigo_pedido, promotor_codigo, fecha_pedido, estado, extraccion_id) VALUES ('PED-PAG-1', 'PRM-001', '2026-12-23', 'APROBADO', ?);"
           )
-          .run().lastInsertRowid
+          .run(extId).lastInsertRowid
       );
       const tasaUsdId = Number(
         ctx.db
@@ -786,12 +832,13 @@ describe("Esquema SQLite Green Gold v1.2", () => {
     const ctx = crearDbTemporal();
     try {
       const { productoPropioId } = insertarBaseMinima(ctx.db);
+      const extId = crearExtraccionVigente(ctx.db, "PRM-001");
       const pedidoId = Number(
         ctx.db
           .prepare(
-            "INSERT INTO PEDIDOS (codigo_pedido, promotor_codigo, fecha_pedido, estado) VALUES ('PED-DESC-1', 'PRM-001', '2026-12-23', 'BORRADOR');"
+            "INSERT INTO PEDIDOS (codigo_pedido, promotor_codigo, fecha_pedido, estado, extraccion_id) VALUES ('PED-DESC-1', 'PRM-001', '2026-12-23', 'BORRADOR', ?);"
           )
-          .run().lastInsertRowid
+          .run(extId).lastInsertRowid
       );
 
       assert.throws(() => {

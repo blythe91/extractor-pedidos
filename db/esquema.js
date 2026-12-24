@@ -1,4 +1,4 @@
-export const VERSION_ESQUEMA = "1.2.0";
+export const VERSION_ESQUEMA = "1.3.0";
 
 export const TABLAS_MODELO_V1_2 = Object.freeze([
   "USUARIOS",
@@ -22,6 +22,16 @@ export const TABLAS_MODELO_V1_2 = Object.freeze([
   "TASAS_CAMBIO",
   "PAGOS",
   "HISTORIAL",
+]);
+
+export const TABLAS_MODELO_V1_3 = Object.freeze([
+  ...TABLAS_MODELO_V1_2,
+  "PROMOTORES",
+  "SESIONES",
+  "CONFIGURACION_SISTEMA",
+  "CUENTAS_EXTERNAS_PROMOTOR",
+  "MENSAJES_RECIBIDOS",
+  "EXTRACCIONES",
 ]);
 
 export const DDL_ESQUEMA_V1_2 = `
@@ -463,5 +473,252 @@ BEFORE DELETE ON MOVIMIENTOS_INVENTARIO
 FOR EACH ROW
 BEGIN
   SELECT RAISE(ABORT, 'MOVIMIENTOS_INVENTARIO es de solo adición y no permite eliminaciones.');
+END;
+`;
+
+export const DDL_ESQUEMA_V1_3 = `
+CREATE TABLE IF NOT EXISTS PROMOTORES (
+  promotor_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  codigo_promotor TEXT NOT NULL UNIQUE CHECK (
+    substr(codigo_promotor, 1, 4) = 'PRM-'
+    AND length(codigo_promotor) >= 7
+    AND substr(codigo_promotor, 5) NOT GLOB '*[^0-9]*'
+  ),
+  nombre TEXT NOT NULL CHECK (length(trim(nombre)) > 0),
+  activo INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0, 1)),
+  creado_en TEXT NOT NULL CHECK (length(trim(creado_en)) > 0)
+);
+
+ALTER TABLE USUARIOS ADD COLUMN username TEXT NULL;
+ALTER TABLE USUARIOS ADD COLUMN password_hash TEXT NULL;
+ALTER TABLE USUARIOS ADD COLUMN promotor_id INTEGER NULL REFERENCES PROMOTORES(promotor_id);
+ALTER TABLE USUARIOS ADD COLUMN actualizado_en TEXT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_username_unico
+  ON USUARIOS(lower(trim(username)))
+  WHERE username IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_usuarios_promotor ON USUARIOS(promotor_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_usuarios_integridad_insert
+BEFORE INSERT ON USUARIOS
+FOR EACH ROW
+BEGIN
+  SELECT CASE
+    WHEN NEW.rol NOT IN ('ADMINISTRADOR', 'OPERADOR_OPERACIONES', 'PROMOTOR')
+    THEN RAISE(ABORT, 'Rol de usuario no permitido.')
+    WHEN (NEW.username IS NULL) != (NEW.password_hash IS NULL)
+    THEN RAISE(ABORT, 'username y password_hash deben definirse juntos.')
+    WHEN NEW.username IS NOT NULL AND length(trim(NEW.username)) = 0
+    THEN RAISE(ABORT, 'username no puede estar vacío.')
+    WHEN NEW.rol = 'PROMOTOR' AND NEW.promotor_id IS NULL AND NEW.username IS NOT NULL
+    THEN RAISE(ABORT, 'Un usuario PROMOTOR con acceso web debe asociarse a un promotor.')
+  END;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_usuarios_integridad_update
+BEFORE UPDATE ON USUARIOS
+FOR EACH ROW
+BEGIN
+  SELECT CASE
+    WHEN NEW.rol NOT IN ('ADMINISTRADOR', 'OPERADOR_OPERACIONES', 'PROMOTOR')
+    THEN RAISE(ABORT, 'Rol de usuario no permitido.')
+    WHEN (NEW.username IS NULL) != (NEW.password_hash IS NULL)
+    THEN RAISE(ABORT, 'username y password_hash deben definirse juntos.')
+    WHEN NEW.username IS NOT NULL AND length(trim(NEW.username)) = 0
+    THEN RAISE(ABORT, 'username no puede estar vacío.')
+    WHEN NEW.rol = 'PROMOTOR' AND NEW.promotor_id IS NULL AND NEW.username IS NOT NULL
+    THEN RAISE(ABORT, 'Un usuario PROMOTOR con acceso web debe asociarse a un promotor.')
+  END;
+END;
+
+CREATE TABLE IF NOT EXISTS SESIONES (
+  sesion_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_hash TEXT NOT NULL UNIQUE CHECK (length(trim(token_hash)) = 64),
+  usuario_id INTEGER NOT NULL,
+  creada_en TEXT NOT NULL CHECK (length(trim(creada_en)) > 0),
+  expira_en TEXT NOT NULL CHECK (length(trim(expira_en)) > 0),
+  ultima_actividad_en TEXT NOT NULL CHECK (length(trim(ultima_actividad_en)) > 0),
+  revocada_en TEXT NULL,
+  motivo_revocacion TEXT NULL,
+  FOREIGN KEY (usuario_id) REFERENCES USUARIOS(usuario_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_sesiones_usuario_activa ON SESIONES(usuario_id, revocada_en);
+CREATE INDEX IF NOT EXISTS idx_sesiones_expira ON SESIONES(expira_en);
+
+CREATE TABLE IF NOT EXISTS CONFIGURACION_SISTEMA (
+  clave TEXT PRIMARY KEY CHECK (length(trim(clave)) > 0),
+  valor TEXT NOT NULL,
+  actualizado_por_usuario_id INTEGER NULL,
+  actualizado_en TEXT NOT NULL CHECK (length(trim(actualizado_en)) > 0),
+  FOREIGN KEY (actualizado_por_usuario_id) REFERENCES USUARIOS(usuario_id)
+);
+INSERT OR IGNORE INTO CONFIGURACION_SISTEMA (clave, valor, actualizado_en)
+VALUES ('revalidacion_externa_dias', '30', datetime('now'));
+
+CREATE TABLE IF NOT EXISTS CUENTAS_EXTERNAS_PROMOTOR (
+  cuenta_externa_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  promotor_id INTEGER NOT NULL,
+  canal TEXT NOT NULL CHECK (canal IN ('WHATSAPP', 'TELEGRAM')),
+  identificador_externo TEXT NOT NULL CHECK (length(trim(identificador_externo)) > 0),
+  estado TEXT NOT NULL CHECK (estado IN ('ACTIVA', 'PENDIENTE_REVALIDACION', 'BLOQUEADA', 'DESVINCULADA')),
+  ultima_validacion_en TEXT NULL,
+  proxima_revalidacion_en TEXT NULL,
+  vinculada_por_usuario_id INTEGER NULL,
+  creada_en TEXT NOT NULL CHECK (length(trim(creada_en)) > 0),
+  UNIQUE (canal, identificador_externo),
+  FOREIGN KEY (promotor_id) REFERENCES PROMOTORES(promotor_id),
+  FOREIGN KEY (vinculada_por_usuario_id) REFERENCES USUARIOS(usuario_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cuentas_externas_promotor ON CUENTAS_EXTERNAS_PROMOTOR(promotor_id, canal);
+
+CREATE TABLE IF NOT EXISTS MENSAJES_RECIBIDOS (
+  mensaje_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  canal TEXT NOT NULL CHECK (canal IN ('SPA', 'WHATSAPP', 'TELEGRAM')),
+  promotor_id INTEGER NOT NULL,
+  cuenta_externa_id INTEGER NULL,
+  recibido_por_usuario_id INTEGER NULL,
+  texto_original TEXT NOT NULL CHECK (length(trim(texto_original)) > 0),
+  referencia_temporal TEXT NOT NULL CHECK (length(trim(referencia_temporal)) > 0),
+  recibido_en TEXT NOT NULL CHECK (length(trim(recibido_en)) > 0),
+  extraccion_seleccionada_id INTEGER NULL,
+  seleccionada_por_usuario_id INTEGER NULL,
+  fecha_seleccion TEXT NULL,
+  CHECK (
+    (extraccion_seleccionada_id IS NULL AND seleccionada_por_usuario_id IS NULL AND fecha_seleccion IS NULL)
+    OR
+    (extraccion_seleccionada_id IS NOT NULL AND seleccionada_por_usuario_id IS NOT NULL AND fecha_seleccion IS NOT NULL)
+  ),
+  FOREIGN KEY (promotor_id) REFERENCES PROMOTORES(promotor_id),
+  FOREIGN KEY (cuenta_externa_id) REFERENCES CUENTAS_EXTERNAS_PROMOTOR(cuenta_externa_id),
+  FOREIGN KEY (recibido_por_usuario_id) REFERENCES USUARIOS(usuario_id),
+  FOREIGN KEY (seleccionada_por_usuario_id) REFERENCES USUARIOS(usuario_id),
+  FOREIGN KEY (extraccion_seleccionada_id, mensaje_id) REFERENCES EXTRACCIONES(extraccion_id, mensaje_id)
+);
+CREATE INDEX IF NOT EXISTS idx_mensajes_promotor_fecha ON MENSAJES_RECIBIDOS(promotor_id, recibido_en);
+
+CREATE TABLE IF NOT EXISTS EXTRACCIONES (
+  extraccion_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  mensaje_id INTEGER NOT NULL,
+  estado TEXT NOT NULL CHECK (estado IN ('EXITOSA', 'SIN_PEDIDO', 'ERROR')),
+  modelo_ia TEXT NOT NULL CHECK (length(trim(modelo_ia)) > 0),
+  resultado_json TEXT NULL,
+  error_codigo TEXT NULL,
+  solicitada_por_usuario_id INTEGER NULL,
+  creada_en TEXT NOT NULL CHECK (length(trim(creada_en)) > 0),
+  UNIQUE (extraccion_id, mensaje_id),
+  FOREIGN KEY (mensaje_id) REFERENCES MENSAJES_RECIBIDOS(mensaje_id),
+  FOREIGN KEY (solicitada_por_usuario_id) REFERENCES USUARIOS(usuario_id)
+);
+CREATE INDEX IF NOT EXISTS idx_extracciones_mensaje ON EXTRACCIONES(mensaje_id, extraccion_id);
+
+ALTER TABLE PEDIDOS ADD COLUMN extraccion_id INTEGER NULL REFERENCES EXTRACCIONES(extraccion_id);
+CREATE INDEX IF NOT EXISTS idx_pedidos_extraccion ON PEDIDOS(extraccion_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_mensajes_texto_inmutable
+BEFORE UPDATE OF texto_original ON MENSAJES_RECIBIDOS
+FOR EACH ROW WHEN OLD.texto_original != NEW.texto_original
+BEGIN
+  SELECT RAISE(ABORT, 'texto_original de MENSAJES_RECIBIDOS es inmutable.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_extracciones_no_update
+BEFORE UPDATE ON EXTRACCIONES
+FOR EACH ROW
+BEGIN
+  SELECT RAISE(ABORT, 'EXTRACCIONES es de solo adición y no permite modificaciones.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_extracciones_no_delete
+BEFORE DELETE ON EXTRACCIONES
+FOR EACH ROW
+BEGIN
+  SELECT RAISE(ABORT, 'EXTRACCIONES es de solo adición y no permite eliminaciones.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_mensajes_seleccion_valida_insert
+BEFORE INSERT ON MENSAJES_RECIBIDOS
+FOR EACH ROW WHEN NEW.extraccion_seleccionada_id IS NOT NULL
+BEGIN
+  SELECT CASE
+    WHEN NOT EXISTS (
+      SELECT 1 FROM EXTRACCIONES e
+      WHERE e.extraccion_id = NEW.extraccion_seleccionada_id
+        AND e.mensaje_id = NEW.mensaje_id
+        AND e.estado = 'EXITOSA'
+    )
+    THEN RAISE(ABORT, 'La extracción seleccionada debe existir, pertenecer al mensaje y estar en estado EXITOSA.')
+    WHEN COALESCE((SELECT rol FROM USUARIOS WHERE usuario_id = NEW.seleccionada_por_usuario_id AND activo = 1), '') NOT IN ('ADMINISTRADOR', 'OPERADOR_OPERACIONES')
+    THEN RAISE(ABORT, 'Solo ADMINISTRADOR u OPERADOR_OPERACIONES activos pueden seleccionar la extracción vigente.')
+  END;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_mensajes_seleccion_valida_update
+BEFORE UPDATE OF extraccion_seleccionada_id, seleccionada_por_usuario_id, mensaje_id ON MENSAJES_RECIBIDOS
+FOR EACH ROW WHEN NEW.extraccion_seleccionada_id IS NOT NULL
+BEGIN
+  SELECT CASE
+    WHEN NOT EXISTS (
+      SELECT 1 FROM EXTRACCIONES e
+      WHERE e.extraccion_id = NEW.extraccion_seleccionada_id
+        AND e.mensaje_id = NEW.mensaje_id
+        AND e.estado = 'EXITOSA'
+    )
+    THEN RAISE(ABORT, 'La extracción seleccionada debe existir, pertenecer al mensaje y estar en estado EXITOSA.')
+    WHEN COALESCE((SELECT rol FROM USUARIOS WHERE usuario_id = NEW.seleccionada_por_usuario_id AND activo = 1), '') NOT IN ('ADMINISTRADOR', 'OPERADOR_OPERACIONES')
+    THEN RAISE(ABORT, 'Solo ADMINISTRADOR u OPERADOR_OPERACIONES activos pueden seleccionar la extracción vigente.')
+  END;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_pedidos_extraccion_vigente_insert
+BEFORE INSERT ON PEDIDOS
+FOR EACH ROW
+BEGIN
+  SELECT CASE
+    WHEN NEW.extraccion_id IS NULL
+    THEN RAISE(ABORT, 'Todo pedido nuevo requiere una extracción vigente válida.')
+    WHEN NOT EXISTS (
+      SELECT 1
+      FROM MENSAJES_RECIBIDOS m
+      INNER JOIN EXTRACCIONES e ON e.extraccion_id = m.extraccion_seleccionada_id
+      INNER JOIN PROMOTORES p ON p.promotor_id = m.promotor_id
+      WHERE m.extraccion_seleccionada_id = NEW.extraccion_id
+        AND e.estado = 'EXITOSA'
+        AND p.codigo_promotor = NEW.promotor_codigo
+    )
+    THEN RAISE(ABORT, 'Solo pueden registrarse pedidos desde una extracción seleccionada vigente EXITOSA del mismo promotor.')
+  END;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_pedidos_extraccion_vigente_update
+BEFORE UPDATE OF extraccion_id, promotor_codigo ON PEDIDOS
+FOR EACH ROW
+WHEN OLD.extraccion_id IS NOT NULL OR NEW.extraccion_id IS NOT NULL
+BEGIN
+  SELECT CASE
+    WHEN OLD.extraccion_id IS NOT NULL AND NEW.extraccion_id IS NULL
+    THEN RAISE(ABORT, 'No se puede eliminar la extracción de origen de un pedido.')
+    WHEN OLD.extraccion_id IS NOT NULL AND NEW.extraccion_id != OLD.extraccion_id
+    THEN RAISE(ABORT, 'La extracción de origen de un pedido es permanente e inmutable.')
+    WHEN OLD.extraccion_id IS NULL AND NEW.extraccion_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1
+      FROM MENSAJES_RECIBIDOS m
+      INNER JOIN EXTRACCIONES e ON e.extraccion_id = m.extraccion_seleccionada_id
+      INNER JOIN PROMOTORES p ON p.promotor_id = m.promotor_id
+      WHERE m.extraccion_seleccionada_id = NEW.extraccion_id
+        AND e.estado = 'EXITOSA'
+        AND p.codigo_promotor = NEW.promotor_codigo
+    )
+    THEN RAISE(ABORT, 'Si se asigna una extracción a un pedido, debe ser una extracción vigente EXITOSA del mismo promotor.')
+    WHEN NOT EXISTS (
+      SELECT 1
+      FROM EXTRACCIONES e
+      INNER JOIN MENSAJES_RECIBIDOS m ON m.mensaje_id = e.mensaje_id
+      INNER JOIN PROMOTORES p ON p.promotor_id = m.promotor_id
+      WHERE e.extraccion_id = NEW.extraccion_id
+        AND e.estado = 'EXITOSA'
+        AND p.codigo_promotor = NEW.promotor_codigo
+    )
+    THEN RAISE(ABORT, 'El pedido debe mantener correspondencia histórica con su extracción, mensaje y promotor.')
+  END;
 END;
 `;
