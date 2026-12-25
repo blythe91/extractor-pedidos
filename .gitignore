@@ -24,3 +24,6 @@ data/*.xlsx
 *.sqlite-wal
 *.sqlite-shm
 *.sqlite3
+# Cookies y sesiones locales
+cookies.txt
+cookies_*.txt
