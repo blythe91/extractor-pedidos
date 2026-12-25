@@ -239,4 +239,238 @@ describe("Integración de extraerPedido con Gemini simulado (sin API real)", () 
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("6. con promotorEsperado válido acepta mensaje sin PRM al inicio y atribuye esa identidad", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gg-extract-exp-ok-"));
+    try {
+      const mock = crearClienteMock([
+        {
+          promotor_codigo: "PRM-007",
+          pedidos: [
+            {
+              cliente: "Ana Perez",
+              fecha_entrega: "2026-12-23",
+              hora_entrega: null,
+              direccion: null,
+              modalidad_entrega: null,
+              metodo_pago: null,
+              items: [
+                {
+                  producto: "salchicha tradicional",
+                  sku: "GG-SAL-001",
+                  cantidad: 3,
+                  unidad: "cajas",
+                  notas: null,
+                },
+              ],
+              notas: null,
+              ambiguedades: [],
+              faltantes: [],
+            },
+          ],
+        },
+      ]);
+
+      const resultado = await extraerPedido(
+        "Ana Perez necesita 3 cajas de salchicha tradicional para el 23 de diciembre.",
+        {
+          fechaReferencia: "2026-12-19",
+          promotorEsperado: "PRM-007",
+          directorioCache: dir,
+          usarCache: true,
+          clienteGemini: mock,
+        }
+      );
+
+      assert.equal(mock.llamadas, 1);
+      assert.equal(resultado.promotor_codigo, "PRM-007");
+      assert.equal(resultado.pedidos.length, 1);
+      assert.equal(resultado.pedidos[0].requiere_revision, false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("7. con promotorEsperado inválido rechaza con PROMOTOR_INVALIDO antes de llamar a Gemini", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gg-extract-exp-inv-"));
+    try {
+      const mock = crearClienteMock([]);
+      for (const valorInvalido of ["", "INVALIDO", "PRM-12", null]) {
+        await assert.rejects(
+          () =>
+            extraerPedido("Ana Perez necesita 3 cajas de salchicha.", {
+              fechaReferencia: "2026-12-19",
+              promotorEsperado: valorInvalido,
+              directorioCache: dir,
+              usarCache: true,
+              clienteGemini: mock,
+            }),
+          (err) => err.code === "PROMOTOR_INVALIDO"
+        );
+      }
+      assert.equal(mock.llamadas, 0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("8. si el mensaje contiene un PRM diferente a promotorEsperado falla con PROMOTOR_DISCREPANTE sin llamar a Gemini", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gg-extract-exp-disc-"));
+    try {
+      const mock = crearClienteMock([]);
+      for (const textoDiscrepante of [
+        "PRM-002\nAna Perez necesita 3 cajas de salchicha.",
+        "Hola, soy prm-002 y Ana Perez necesita 3 cajas de salchicha.",
+      ]) {
+        await assert.rejects(
+          () =>
+            extraerPedido(textoDiscrepante, {
+              fechaReferencia: "2026-12-19",
+              promotorEsperado: "PRM-001",
+              directorioCache: dir,
+              usarCache: true,
+              clienteGemini: mock,
+            }),
+          (err) => err.code === "PROMOTOR_DISCREPANTE"
+        );
+      }
+      assert.equal(mock.llamadas, 0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("9. con promotorEsperado coincidente en el texto procesa normalmente y no permite sustitución por Gemini", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gg-extract-exp-same-"));
+    try {
+      const mock = crearClienteMock([
+        {
+          promotor_codigo: "PRM-999",
+          pedidos: [
+            {
+              cliente: "Ana Perez",
+              fecha_entrega: "2026-12-23",
+              hora_entrega: null,
+              direccion: null,
+              modalidad_entrega: null,
+              metodo_pago: null,
+              items: [
+                {
+                  producto: "salchicha tradicional",
+                  sku: "GG-SAL-001",
+                  cantidad: 3,
+                  unidad: "cajas",
+                  notas: null,
+                },
+              ],
+              notas: null,
+              ambiguedades: [],
+              faltantes: [],
+            },
+          ],
+        },
+      ]);
+
+      const resultado = await extraerPedido(
+        "PRM-001\nAna Perez necesita 3 cajas de salchicha tradicional para el 23 de diciembre.",
+        {
+          fechaReferencia: "2026-12-19",
+          promotorEsperado: "PRM-001",
+          directorioCache: dir,
+          usarCache: true,
+          clienteGemini: mock,
+        }
+      );
+
+      assert.equal(resultado.promotor_codigo, "PRM-001");
+      assert.equal(resultado.pedidos[0].requiere_revision, true);
+      assert.ok(
+        resultado.pedidos[0].ambiguedades.some(
+          (a) => a.includes("PRM-999") && a.includes("PRM-001")
+        )
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("10. el mismo mensaje sin PRM con distinto promotorEsperado no comparte caché cruzado", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gg-extract-exp-cache-"));
+    try {
+      const mock = crearClienteMock([
+        {
+          promotor_codigo: "PRM-001",
+          pedidos: [
+            {
+              cliente: "Ana Perez",
+              fecha_entrega: "2026-12-23",
+              hora_entrega: null,
+              direccion: null,
+              modalidad_entrega: null,
+              metodo_pago: null,
+              items: [
+                {
+                  producto: "salchicha tradicional",
+                  sku: "GG-SAL-001",
+                  cantidad: 3,
+                  unidad: "cajas",
+                  notas: null,
+                },
+              ],
+              notas: null,
+              ambiguedades: [],
+              faltantes: [],
+            },
+          ],
+        },
+        {
+          promotor_codigo: "PRM-002",
+          pedidos: [
+            {
+              cliente: "Ana Perez",
+              fecha_entrega: "2026-12-23",
+              hora_entrega: null,
+              direccion: null,
+              modalidad_entrega: null,
+              metodo_pago: null,
+              items: [
+                {
+                  producto: "salchicha tradicional",
+                  sku: "GG-SAL-001",
+                  cantidad: 3,
+                  unidad: "cajas",
+                  notas: null,
+                },
+              ],
+              notas: null,
+              ambiguedades: [],
+              faltantes: [],
+            },
+          ],
+        },
+      ]);
+
+      const mensaje = "Ana Perez necesita 3 cajas de salchicha tradicional para el 23 de diciembre.";
+      const res1 = await extraerPedido(mensaje, {
+        fechaReferencia: "2026-12-19",
+        promotorEsperado: "PRM-001",
+        directorioCache: dir,
+        usarCache: true,
+        clienteGemini: mock,
+      });
+      const res2 = await extraerPedido(mensaje, {
+        fechaReferencia: "2026-12-19",
+        promotorEsperado: "PRM-002",
+        directorioCache: dir,
+        usarCache: true,
+        clienteGemini: mock,
+      });
+
+      assert.equal(mock.llamadas, 2);
+      assert.equal(res1.promotor_codigo, "PRM-001");
+      assert.equal(res2.promotor_codigo, "PRM-002");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

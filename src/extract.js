@@ -14,6 +14,8 @@ import {
 
 const DIAS_HABILES_MINIMOS = 3;
 const MS_POR_DIA = 24 * 60 * 60 * 1000;
+const REGEX_CODIGO_PROMOTOR = /^PRM-\d{3,}$/;
+const REGEX_CODIGOS_PROMOTOR_EN_TEXTO = /\bPRM-\d{3,}\b/gi;
 
 export class ErrorExtraccionPedido extends Error {
   constructor(message, { code = "ERROR_EXTRACCION", cause, issues = null } = {}) {
@@ -155,6 +157,33 @@ export function extraerCodigoPromotor(mensaje) {
   return coincidencia ? coincidencia[0] : null;
 }
 
+// Valida el formato de un código de promotor explícito (PRM- seguido de 3 o más dígitos).
+function normalizarPromotorEsperado(promotorEsperado) {
+  if (typeof promotorEsperado !== "string") {
+    return null;
+  }
+
+  const limpio = promotorEsperado.trim();
+  return REGEX_CODIGO_PROMOTOR.test(limpio) ? limpio : null;
+}
+
+// Detecta códigos PRM-XXX dentro del texto que difieran del promotor atribuido por el backend.
+function detectarPromotorDiscrepanteEnMensaje(mensaje, promotorAtribuido) {
+  const coincidencias = mensaje.match(REGEX_CODIGOS_PROMOTOR_EN_TEXTO);
+  if (!coincidencias) {
+    return null;
+  }
+
+  for (const codigo of coincidencias) {
+    const normalizado = codigo.toUpperCase();
+    if (normalizado !== promotorAtribuido) {
+      return normalizado;
+    }
+  }
+
+  return null;
+}
+
 // Calcula requiere_revision individualmente para cada pedido según las reglas de negocio.
 export function calcularRequiereRevision(
   pedido,
@@ -199,6 +228,7 @@ export async function extraerPedido(
   mensaje,
   {
     fechaReferencia,
+    promotorEsperado: promotorEsperadoOpcion,
     usarCache = CONFIG.cache.habilitada,
     directorioCache = CONFIG.cache.directorio,
     clienteGemini = null,
@@ -212,19 +242,47 @@ export async function extraerPedido(
     });
   }
 
-  const promotorEsperado = extraerCodigoPromotor(mensaje);
-  if (promotorEsperado === null) {
-    throw new ErrorExtraccionPedido(
-      "El mensaje no comienza con un código de promotor válido (formato PRM- seguido de 3 o más dígitos).",
-      { code: "PROMOTOR_INVALIDO" }
+  let promotorEsperado;
+  let mensajeParaPrompt = mensaje;
+
+  if (promotorEsperadoOpcion !== undefined) {
+    promotorEsperado = normalizarPromotorEsperado(promotorEsperadoOpcion);
+    if (promotorEsperado === null) {
+      throw new ErrorExtraccionPedido(
+        "El código de promotor esperado es inválido (formato PRM- seguido de 3 o más dígitos).",
+        { code: "PROMOTOR_INVALIDO" }
+      );
+    }
+
+    const codigoDiscrepante = detectarPromotorDiscrepanteEnMensaje(
+      mensaje,
+      promotorEsperado
     );
+    if (codigoDiscrepante !== null) {
+      throw new ErrorExtraccionPedido(
+        `El mensaje contiene un código de promotor (${codigoDiscrepante}) que no coincide con el promotor autorizado (${promotorEsperado}).`,
+        { code: "PROMOTOR_DISCREPANTE" }
+      );
+    }
+
+    if (extraerCodigoPromotor(mensaje) !== promotorEsperado) {
+      mensajeParaPrompt = `${promotorEsperado}\n${mensaje.trim()}`;
+    }
+  } else {
+    promotorEsperado = extraerCodigoPromotor(mensaje);
+    if (promotorEsperado === null) {
+      throw new ErrorExtraccionPedido(
+        "El mensaje no comienza con un código de promotor válido (formato PRM- seguido de 3 o más dígitos).",
+        { code: "PROMOTOR_INVALIDO" }
+      );
+    }
   }
 
   const referencia = formatearReferenciaTemporal(fechaReferencia);
   const systemInstruction = crearInstruccionSistema();
   const contents = crearContenidoUsuario({
     fechaHoraActual: referencia.fechaHoraActual,
-    mensaje,
+    mensaje: mensajeParaPrompt,
   });
 
   const claveCache = generarClaveCache({
