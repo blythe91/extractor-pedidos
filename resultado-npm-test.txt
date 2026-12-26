@@ -1,0 +1,204 @@
+
+> extractor-pedidos@1.0.0 test
+> node --test test/*.test.js
+
+▶ S6.3 — Autenticación, sesiones, CSRF, roles y proyecciones
+  ✔ 1. crearPrimerAdministrador crea admin inicial con scrypt y bloquea duplicados (221.3483ms)
+  ✔ 2. servicio de credenciales controla saturación de concurrencia (503 Retry-After: 1) (1.3811ms)
+  ✔ 3. login, cookies seguras, expiración, logout y revocación administrativa (1003.8525ms)
+  ✔ 4. desactivar usuario revoca sus sesiones activas inmediatamente (483.6691ms)
+  ✔ 5. aplica roles, proyecciones mínimas de CLIENTES/PRODUCTOS y aislamiento de PROMOTOR (537.7295ms)
+  ✔ 6. protege CSRF (Origin, Referer, DELETE con/sin cuerpo) y aplica rate limit en login (1015.3717ms)
+✔ S6.3 — Autenticación, sesiones, CSRF, roles y proyecciones (3265.3593ms)
+▶ S6.4 — Integración: idempotencia, extractor, mensajes y pedidos
+  ✔ 1. bloquea invocar Gemini real en NODE_ENV=test si no se inyecta extractor simulado (402.0879ms)
+  ✔ 2. valida Idempotency-Key, replay 200, conflicto 409, aislamiento entre usuarios y paso de medianoche (777.7517ms)
+  ✔ 3. concurrencia en vuelo, recuperación tras lease vencido, renovación, fencing y limpieza 24h (237.4637ms)
+  ✔ 4. maneja SIN_PEDIDO, ERROR, reprocesamiento, selección, creación atómica de múltiples pedidos y rollback (527.5966ms)
+  ✔ 5. renovación periódica exitosa extiende bloqueado_hasta conservando generación, token y estado EN_PROCESO (278.4501ms)
+[extracciones] Concesión perdida antes de persistir solicitud 1.
+  ✔ 6. fallo SQLite durante la renovación marca concesión perdida y bloquea persistencia del propietario antiguo (305.0478ms)
+✔ S6.4 — Integración: idempotencia, extractor, mensajes y pedidos (2530.7676ms)
+▶ API Express + SQLite — Integración S6.2
+  ✔ 1. inicializa la base de datos temporal con las 21 tablas e integridad válida (54.5496ms)
+  ✔ 2. reutiliza una única instancia compartida por proceso y permite cierre idempotente (80.0555ms)
+  ✔ 3. responde 200 en GET /api/health cuando SQLite está disponible (122.9862ms)
+[api] extractor-pedidos-api escuchando en http://127.0.0.1:56407 (test)
+  ✔ 4. responde 503 en GET /api/health cuando SQLite no está disponible sin exponer detalles internos (83.3596ms)
+  ✔ 5. no inicia el servidor HTTP si falla la inicialización de SQLite (3.8754ms)
+[api] Señal SIGTERM recibida. Cerrando servidor...
+[api] Servidor y SQLite cerrados correctamente.
+  ✔ 6. inicia el servidor con SQLite operativo y cierra ambos ordenadamente sin duplicar cierres (68.9666ms)
+✔ API Express + SQLite — Integración S6.2 (416.2032ms)
+▶ API Express — Estructura inicial S6.1
+  ✔ 1. carga configuración por defecto y valida valores inválidos (5.9659ms)
+  ✔ 2. permite importar y crear la app sin iniciar un servidor HTTP (3.1683ms)
+  ✔ 3. responde 200 JSON en GET /api/health sin exponer cabecera x-powered-by (47.7721ms)
+  ✔ 4. responde 404 JSON ante rutas inexistentes (10.8299ms)
+  ✔ 5. responde 400 JSON cuando el cuerpo de la solicitud es JSON inválido (37.1448ms)
+  ✔ 6. maneja errores internos sin exponer detalles sensibles ni stack trace (11.7918ms)
+✔ API Express — Estructura inicial S6.1 (118.7866ms)
+▶ Caché local e integración con extraerPedido
+  ✔ 1. primera llamada guarda en caché y segunda llamada idéntica no llama a Gemini (62.5782ms)
+  ✔ 2. cambiar mensaje, referencia temporal, modelo o instrucción genera claves distintas (0.506ms)
+  ✔ 3. archivo corrupto se ignora y se vuelve a consultar Gemini (12.1035ms)
+  ✔ 4. resultado almacenado inválido se ignora al leer caché (5.0987ms)
+  ✔ 5. caché deshabilitada siempre consulta Gemini (3.8346ms)
+  ✔ 6. escrituras simultáneas sobre la misma clave no dejan archivos corruptos (31.2576ms)
+  ✔ 7. una respuesta inválida nunca queda almacenada en caché (5.4116ms)
+  ✔ 8. mensaje sin pedido válido se guarda en caché, lanza MENSAJE_SIN_PEDIDO y no reconsulta Gemini (13.2618ms)
+  ✔ 9. respuesta sin pedido con esquema inválido no se almacena en caché (4.569ms)
+✔ Caché local e integración con extraerPedido (141.4613ms)
+▶ Validación de data/cases.json
+  ✔ 1. carga correctamente el archivo data/cases.json (2.3778ms)
+  ✔ 2. contiene exactamente 15 casos (0.2237ms)
+  ✔ 3. tiene identificadores únicos en todos los casos (0.1723ms)
+  ✔ 4. cada caso tiene un mensaje no vacío (0.2202ms)
+  ✔ 5. cada caso tiene un código de promotor válido (PRM- seguido de 3 o más dígitos) (0.4199ms)
+  ✔ 6. cada caso tiene un objeto esperado (0.2124ms)
+  ✔ 7. cada caso tiene un arreglo pedidos (0.1506ms)
+  ✔ 8. cada pedido contiene todos los campos estructurales esperados (0.4238ms)
+  ✔ 9. cada producto de cada pedido contiene los campos estructurales esperados (0.3674ms)
+  ✔ 10. el caso 13 contiene exactamente dos pedidos independientes (0.2304ms)
+  ✔ 11. el caso 15 está clasificado como consulta_no_pedido y tiene pedidos vacío (0.8459ms)
+  ✔ 12. todos los pedidos tienen requiere_revision como valor booleano (0.2102ms)
+✔ Validación de data/cases.json (8.1736ms)
+▶ Esquema SQLite Green Gold v1.2
+  ✔ 1. crea las 21 tablas del modelo, activa foreign_keys y pasa integridad (50.1499ms)
+  ✔ 2. rechaza violaciones de integridad de claves foráneas (52.1954ms)
+  ✔ 3. rechaza SKU duplicados y SKU nulo (77.1421ms)
+  ✔ 4. rechaza productos sin familia (55.0242ms)
+  ✔ 5. permite pedidos sin cliente confirmado (cliente_id = NULL) conservando snapshots (67.5709ms)
+  ✔ 6. impide más de un proveedor activo para un mismo SKU aliado pero permite historial finalizado (57.2016ms)
+  ✔ 7. impide asignar proveedores a productos propios (51.8655ms)
+  ✔ 8. permite varios SKU dentro de una misma familia (46.0361ms)
+  ✔ 9. permite inventarios independientes por SKU (55.7138ms)
+  ✔ 10. verifica la clave primaria compuesta (producto_id, almacen_id) de INVENTARIO (54.7147ms)
+  ✔ 11. impide inventario físico negativo y reserva mayor que existencia física (49.4324ms)
+  ✔ 12. impide compromisos duplicados para una misma línea de pedido (61.0864ms)
+  ✔ 13. permite varias modalidades de venta por SKU (47.6709ms)
+  ✔ 14. no genera conversiones automáticas entre unidad solicitada y cantidad_aprobada_inventario (54.3192ms)
+  ✔ 15. conserva registros anteriores en HISTORIAL y MOVIMIENTOS_INVENTARIO (append-only) (64.9678ms)
+  ✔ 16. migraciones son idempotentes y preservan datos existentes (70.7955ms)
+  ✔ 17. rechaza UPDATE de PRODUCTO_PROVEEDOR que intente asociar un producto PROPIO (68.6748ms)
+  ✔ 18. rechaza cambiar producto ALIADO a PROPIO cuando tiene historial de proveedor (62.3332ms)
+  ✔ 19. rechaza INSERT y UPDATE en REGLAS_COMBO cuando producto_aliado_id no es ALIADO (81.2334ms)
+  ✔ 20. rechaza INSERT y UPDATE en DETALLE_COMBO cuando producto_propio_id no es PROPIO (90.8995ms)
+  ✔ 21. rechaza cambios de tipo_producto cuando existan referencias en REGLAS_COMBO o DETALLE_COMBO (82.6789ms)
+  ✔ 22. rechaza excepciones autorizadas por usuarios con rol PROMOTOR (74.1552ms)
+  ✔ 23. verifica restricciones de PAGOS para COP, USD y VES según el JSON (80.8691ms)
+  ✔ 24. rechaza porcentajes individuales de descuento superiores al 8% (85.6614ms)
+  ✔ 25. ejecuta rollback completo ante migración fallida sin registrar la versión (62.0644ms)
+✔ Esquema SQLite Green Gold v1.2 (1608.819ms)
+▶ Migración SQLite 1.3.0 e integridad de identidad/extracciones
+  ✔ 1. migra desde v1.2.0 preservando usuarios sin credenciales y pedidos históricos (65.851ms)
+  ✔ 2. valida estrictamente codigo_promotor (PRM- seguido de >=3 dígitos) (49.9687ms)
+  ✔ 3. garantiza extracción de origen permanente en PEDIDOS (escenario E1 -> P1 -> E2 -> P2) (73.6716ms)
+  ✔ 4. vincula cuentas externas independientes y suspende al vencer 30 días (56.9745ms)
+✔ Migración SQLite 1.3.0 e integridad de identidad/extracciones (248.3004ms)
+▶ Migración SQLite 1.3.1 — Idempotencia durable y unicidad de pedidos
+  ✔ 1. migra desde v1.2.0 hasta 1.3.1 de forma idempotente manteniendo integridad y pedidos históricos (46.7518ms)
+  ✔ 2. aplica restricciones CHECK, FK compuesta (extraccion_id, mensaje_id) y UNIQUE en SOLICITUDES_IDEMPOTENTES (53.9026ms)
+✔ Migración SQLite 1.3.1 — Idempotencia durable y unicidad de pedidos (102.2559ms)
+▶ Repositorios maestros y comerciales
+  ✔ 1. clientes: CRUD, búsqueda por código, filtros, actualización parcial y desactivación (60.7102ms)
+  ✔ 2. usuarios: CRUD, filtro por rol y desactivación (99.3371ms)
+  ✔ 3. familias y productos: CRUD, SKU único, consultas por familia y tipo (64.7508ms)
+  ✔ 4. modalidades: CRUD, listado por SKU, unicidad y desactivación (59.602ms)
+  ✔ 5. proveedores: historial, un proveedor activo por SKU aliado y bloqueo a PROPIO (96.2819ms)
+  ✔ 6. precios, descuentos y combos: vigencia por fecha, reglas por SKU y componentes (89.2102ms)
+  ✔ 7. métodos secundarios de familias, modalidades, proveedores, precios, combos y contrato de booleanos (126.6328ms)
+✔ Repositorios maestros y comerciales (598.2128ms)
+▶ Repositorios operativos, financieros e historial
+  ✔ 1. pedidos: cliente_id NULL, JOIN con detalles, filtros y actualización parcial (80.7744ms)
+  ✔ 2. excepciones: registro, consulta de pendientes y bloqueo de rol PROMOTOR (83.0014ms)
+  ✔ 3. inventario: almacenes, existencias, disponibilidad, compromisos y movimientos inmutables (76.2015ms)
+  ✔ 4. tasas de cambio, pagos parciales multi-moneda e historial inmutable (95.9973ms)
+  ✔ 5. pedidos: buscarPorCodigo, buscarConDetalles sin ítems e inexistente, y actualizarDetalle (102.1905ms)
+  ✔ 6. métodos secundarios de excepciones, inventario, pagos, tasas-cambio e historial (118.7703ms)
+✔ Repositorios operativos, financieros e historial (559.004ms)
+▶ Mecanismo de transacciones (db/transacciones.js)
+  ✔ 1. transacción exitosa persiste todos los registros y devuelve el resultado (100.6913ms)
+  ✔ 2. error en el segundo paso revierte todo y propaga el error original (70.9208ms)
+  ✔ 3. error al final de la operación revierte todo y mantiene utilizable la conexión (61.5736ms)
+  ✔ 4. soporta transacciones anidadas con SAVEPOINT y rollback parcial (73.4215ms)
+  ✔ 5. rechaza funciones asíncronas dentro de la transacción y revierte cambios (59.3105ms)
+  ✔ 6. si la transacción exterior falla tras un SAVEPOINT exitoso, revierte ambos y la conexión sigue usable (54.9103ms)
+✔ Mecanismo de transacciones (db/transacciones.js) (422.8546ms)
+▶ Evaluador de precisión — Green Gold (S3)
+  ✔ 1. normaliza nombres de cliente con tildes (1.307ms)
+  ✔ 2. normaliza mayúsculas y espacios repetidos en cliente (0.1609ms)
+  ✔ 3. rechaza nombres abreviados no equivalentes (0.0939ms)
+  ✔ 4. normaliza productos sin aceptar equivalencias comerciales (0.1661ms)
+  ✔ 5. compara fechas equivalentes en distintos formatos (1.6826ms)
+  ✔ 6. rechaza fechas con un día de diferencia (0.1445ms)
+  ✔ 7. acepta cantidades dentro del 5% de tolerancia (0.1917ms)
+  ✔ 8. rechaza cantidades fuera del 5% o numéricas cuando se esperaba null (0.3503ms)
+  ✔ 9. rechaza unidades comerciales diferentes (0.2031ms)
+  ✔ 10. acepta SKU null frente a null (0.2163ms)
+  ✔ 11. rechaza SKU inventado cuando se esperaba null (0.1112ms)
+  ✔ 12. rechaza SKU diferente del esperado (0.1162ms)
+  ✔ 13. evalúa campos opcionales esperados null (0.233ms)
+  ✔ 14. detecta ambigüedades semánticamente y marca no_resuelto si no es seguro (1.4811ms)
+  ✔ 15. detecta faltantes semánticamente (1.3035ms)
+  ✔ 16. compara correctamente dos pedidos independientes (caso 13) (3.2898ms)
+  ✔ 17. rechaza dos pedidos agrupados en uno solo (caso 13) (2.7315ms)
+  ✔ 18. calcula correctamente la precisión global excluyendo no aplicables (1.5278ms)
+  ✔ 19. calcula correctamente pedidos completamente correctos (1.3433ms)
+  ✔ 20. maneja ausencia de campos evaluables sin mostrar 100% artificial (0.0922ms)
+  ✔ 21. evalúa los 15 casos completos de data/cases.json con sus propios valores esperados (2.2315ms)
+  ✔ 22. igual cantidad de pedidos y contenido correcto (caso 13) (1.535ms)
+  ✔ 23. detecta un pedido esperado que falta (2.9256ms)
+  ✔ 24. detecta e informa un pedido adicional no esperado (2.5694ms)
+  ✔ 25. detecta e informa varios pedidos adicionales no esperados (2.4569ms)
+  ✔ 26. cantidad correcta de pedidos pero con contenido incorrecto (2.2036ms)
+✔ Evaluador de precisión — Green Gold (S3) (33.1ms)
+▶ Integración de extraerPedido con Gemini simulado (sin API real)
+  ✔ 1. código de promotor inválido se rechaza antes de invocar Gemini con PROMOTOR_INVALIDO (6.0634ms)
+  ✔ 2. mensaje válido sin pedido produce MENSAJE_SIN_PEDIDO (29.6555ms)
+  ✔ 3. discrepancia entre código de promotor del mensaje y el devuelto por Gemini marca revisión y conserva el código original (9.0027ms)
+  ✔ 4. mensaje con dos pedidos independientes devuelve ambos pedidos separados (4.9013ms)
+  ✔ 5. la caché evita una segunda llamada cuando se repite un mensaje válido ya procesado (6.8616ms)
+  ✔ 6. con promotorEsperado válido acepta mensaje sin PRM al inicio y atribuye esa identidad (5.9124ms)
+  ✔ 7. con promotorEsperado inválido rechaza con PROMOTOR_INVALIDO antes de llamar a Gemini (1.3075ms)
+  ✔ 8. si el mensaje contiene un PRM diferente a promotorEsperado falla con PROMOTOR_DISCREPANTE sin llamar a Gemini (1.1997ms)
+  ✔ 9. con promotorEsperado coincidente en el texto procesa normalmente y no permite sustitución por Gemini (7.0573ms)
+  ✔ 10. el mismo mensaje sin PRM con distinto promotorEsperado no comparte caché cruzado (8.9082ms)
+✔ Integración de extraerPedido con Gemini simulado (sin API real) (83.1494ms)
+RESUMEN DE INTEGRACIÓN DEL EVALUADOR (DATOS SINTÉTICOS):
+{
+  "casos_procesados": 15,
+  "pedidos_esperados": 15,
+  "pedidos_evaluados": 15,
+  "campos_correctos": 212,
+  "campos_evaluables": 212,
+  "campos_incorrectos": 0,
+  "campos_no_evaluables": 83,
+  "campos_no_resueltos": 0,
+  "precision_global": 100,
+  "pedidos_completamente_correctos": 15
+}
+▶ Integración del evaluador con data/cases.json (SPEC.md v3.1)
+  ✔ 1. procesa los 15 casos de data/cases.json (1.2821ms)
+  ✔ 2. reconoce y evalúa los 15 pedidos esperados (0.1827ms)
+  ✔ 3. mantiene separadas las dos entregas independientes del caso 13 (0.2223ms)
+  ✔ 4. no contabiliza el caso 15 (consulta sin pedido) como pedido (0.1551ms)
+  ✔ 5. considera coincidencia correcta sku: null esperado y obtenido (0.1273ms)
+  ✔ 6. no genera errores inesperados ni comparaciones no_resuelto (0.1082ms)
+✔ Integración del evaluador con data/cases.json (SPEC.md v3.1) (3.9705ms)
+▶ Reintentos con espera exponencial y jitter
+  ✔ 1. error temporal en el primer intento y éxito en el segundo (1.2478ms)
+  ✔ 2. dos errores temporales y éxito en el tercer intento con backoff exponencial (0.1978ms)
+  ✔ 3. tres fallos temporales agotan los intentos y propagan el error original (0.4559ms)
+  ✔ 4. respeta Retry-After del proveedor cuando es mayor a la espera calculada (14.3354ms)
+  ✔ 5. detecta errores temporales anidados en cause y no reintenta permanentes (0.6269ms)
+  ✔ 6. error de validación Zod o JSON en extraerPedido no provoca reintentos (38.7138ms)
+✔ Reintentos con espera exponencial y jitter (56.9768ms)
+ℹ tests 143
+ℹ suites 16
+ℹ pass 143
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4395.2337

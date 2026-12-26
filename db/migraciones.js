@@ -1,6 +1,7 @@
 import {
   DDL_ESQUEMA_V1_2,
   DDL_ESQUEMA_V1_3,
+  DDL_ESQUEMA_V1_3_1,
   VERSION_ESQUEMA,
 } from "./esquema.js";
 
@@ -11,10 +12,16 @@ const MIGRACIONES = [
     sql: DDL_ESQUEMA_V1_2,
   },
   {
-    version: VERSION_ESQUEMA,
+    version: "1.3.0",
     descripcion:
       "Evolución Green Gold v1.3 (identidad, sesiones, vinculaciones externas, mensajería y extracciones)",
     sql: DDL_ESQUEMA_V1_3,
+  },
+  {
+    version: VERSION_ESQUEMA,
+    descripcion:
+      "Idempotencia durable (SOLICITUDES_IDEMPOTENTES) y unicidad de posición en PEDIDOS",
+    sql: DDL_ESQUEMA_V1_3_1,
   },
 ];
 

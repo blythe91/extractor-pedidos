@@ -12,6 +12,8 @@ import { crearEnrutadorApi } from "./rutas/index.js";
 export function crearApp({
   config = cargarConfiguracionApi(),
   db,
+  extraerPedido,
+  ahora,
   configurarRutasExtra,
 } = {}) {
   const app = express();
@@ -22,7 +24,10 @@ export function crearApp({
   }
 
   app.use(express.json({ limit: config.limiteJson }));
-  app.use(config.prefijoRutas, crearEnrutadorApi(config, { db }));
+  app.use(
+    config.prefijoRutas,
+    crearEnrutadorApi(config, { db, extraerPedido, ahora })
+  );
 
   if (typeof configurarRutasExtra === "function") {
     configurarRutasExtra(app);

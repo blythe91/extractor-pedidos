@@ -11,13 +11,18 @@ import {
 } from "../middleware/seguridad.js";
 import { crearServicioAutenticacion } from "../servicios/autenticacion.js";
 import { crearServicioCredenciales } from "../servicios/credenciales.js";
+import { crearServicioExtracciones } from "../servicios/extracciones.js";
+import { crearServicioPedidos } from "../servicios/pedidos.js";
 import { crearServicioPromotores } from "../servicios/promotores.js";
 import { crearServicioSesiones } from "../servicios/sesiones.js";
 
 /**
  * Construye el enrutador principal de la API bajo el prefijo /api.
  */
-export function crearEnrutadorApi(config, { db, ahora, opcionesScrypt } = {}) {
+export function crearEnrutadorApi(
+  config,
+  { db, ahora, opcionesScrypt, extraerPedido, opcionesExtracciones } = {}
+) {
   const router = Router();
 
   router.get("/health", crearControladorSalud(config, { db }));
@@ -38,6 +43,14 @@ export function crearEnrutadorApi(config, { db, ahora, opcionesScrypt } = {}) {
     ahora,
   });
   const servicioPromotores = crearServicioPromotores(db, { ahora });
+  const servicioExtracciones = crearServicioExtracciones(db, {
+    servicioPromotores,
+    extraerPedidoFn: extraerPedido,
+    ahora,
+    entorno: config.entorno,
+    ...opcionesExtracciones,
+  });
+  const servicioPedidos = crearServicioPedidos(db, { ahora });
 
   const rateLimiterLogin = crearRateLimiterLogin(config.rateLimitLogin);
   const validarCsrf = crearMiddlewareCsrf(config);
@@ -55,6 +68,8 @@ export function crearEnrutadorApi(config, { db, ahora, opcionesScrypt } = {}) {
   });
   const ctrlOperativos = crearControladoresOperativos(db, {
     servicioPromotores,
+    servicioExtracciones,
+    servicioPedidos,
   });
 
   // Protección CSRF en todas las mutaciones bajo /api
@@ -123,6 +138,12 @@ export function crearEnrutadorApi(config, { db, ahora, opcionesScrypt } = {}) {
     requerirRol("ADMINISTRADOR"),
     ctrlOperativos.crearPromotor
   );
+  router.patch(
+    "/promotores/:id",
+    requerirAuth,
+    requerirRol("ADMINISTRADOR"),
+    ctrlOperativos.actualizarPromotor
+  );
   router.post(
     "/cuentas-externas/vincular",
     requerirAuth,
@@ -130,18 +151,54 @@ export function crearEnrutadorApi(config, { db, ahora, opcionesScrypt } = {}) {
     ctrlOperativos.vincularCuentaExterna
   );
 
-  // Consultas con proyección mínima para PROMOTOR (C5 / D3)
+  // Consultas y administración de clientes, familias y productos
   router.get(
     "/clientes",
     requerirAuth,
     requerirRol("ADMINISTRADOR", "OPERADOR_OPERACIONES", "PROMOTOR"),
     ctrlOperativos.listarClientes
   );
+  router.post(
+    "/clientes",
+    requerirAuth,
+    requerirRol("ADMINISTRADOR"),
+    ctrlOperativos.crearCliente
+  );
+  router.patch(
+    "/clientes/:id",
+    requerirAuth,
+    requerirRol("ADMINISTRADOR"),
+    ctrlOperativos.actualizarCliente
+  );
+  router.get(
+    "/familias",
+    requerirAuth,
+    requerirRol("ADMINISTRADOR", "OPERADOR_OPERACIONES"),
+    ctrlOperativos.listarFamilias
+  );
+  router.post(
+    "/familias",
+    requerirAuth,
+    requerirRol("ADMINISTRADOR"),
+    ctrlOperativos.crearFamilia
+  );
   router.get(
     "/productos",
     requerirAuth,
     requerirRol("ADMINISTRADOR", "OPERADOR_OPERACIONES", "PROMOTOR"),
     ctrlOperativos.listarProductos
+  );
+  router.post(
+    "/productos",
+    requerirAuth,
+    requerirRol("ADMINISTRADOR"),
+    ctrlOperativos.crearProducto
+  );
+  router.patch(
+    "/productos/:id",
+    requerirAuth,
+    requerirRol("ADMINISTRADOR"),
+    ctrlOperativos.actualizarProducto
   );
 
   // Pedidos, historial y mensajería SPA
@@ -152,10 +209,28 @@ export function crearEnrutadorApi(config, { db, ahora, opcionesScrypt } = {}) {
     ctrlOperativos.listarPedidos
   );
   router.get(
+    "/pedidos/:id",
+    requerirAuth,
+    requerirRol("ADMINISTRADOR", "OPERADOR_OPERACIONES", "PROMOTOR"),
+    ctrlOperativos.obtenerPedido
+  );
+  router.get(
     "/historial",
     requerirAuth,
     requerirRol("ADMINISTRADOR", "OPERADOR_OPERACIONES", "PROMOTOR"),
     ctrlOperativos.listarHistorial
+  );
+  router.get(
+    "/mensajes",
+    requerirAuth,
+    requerirRol("ADMINISTRADOR", "OPERADOR_OPERACIONES", "PROMOTOR"),
+    ctrlOperativos.listarMensajes
+  );
+  router.get(
+    "/mensajes/:id",
+    requerirAuth,
+    requerirRol("ADMINISTRADOR", "OPERADOR_OPERACIONES", "PROMOTOR"),
+    ctrlOperativos.obtenerMensaje
   );
   router.post(
     "/mensajes",
@@ -164,10 +239,22 @@ export function crearEnrutadorApi(config, { db, ahora, opcionesScrypt } = {}) {
     ctrlOperativos.recibirMensajeSpa
   );
   router.post(
+    "/mensajes/:id/extraer",
+    requerirAuth,
+    requerirRol("ADMINISTRADOR", "OPERADOR_OPERACIONES", "PROMOTOR"),
+    ctrlOperativos.reprocesarMensaje
+  );
+  router.post(
     "/mensajes/:id/seleccionar-extraccion",
     requerirAuth,
     requerirRol("ADMINISTRADOR", "OPERADOR_OPERACIONES"),
     ctrlOperativos.seleccionarExtraccion
+  );
+  router.post(
+    "/mensajes/:id/pedidos",
+    requerirAuth,
+    requerirRol("ADMINISTRADOR", "OPERADOR_OPERACIONES"),
+    ctrlOperativos.crearPedidosDesdeExtraccion
   );
 
   return router;

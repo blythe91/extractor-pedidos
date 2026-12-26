@@ -7,7 +7,10 @@
     "test": "node --test test/*.test.js",
     "start": "node src/hola.js",
     "api": "node apps/api/src/servidor.js",
-    "crear-admin": "node apps/api/src/scripts/crear-admin.js"
+    "crear-admin": "node apps/api/src/scripts/crear-admin.js",
+    "web": "npm run dev --prefix apps/web",
+    "web:build": "npm run build --prefix apps/web",
+    "dev:demo": "node scripts/dev-demo.js"
   },
   "keywords": [],
   "author": "",

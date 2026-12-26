@@ -231,56 +231,81 @@ Para ejecutar las pruebas de validación:
 node test/probar-validar.js
 ```
 
-## Flujo de procesamiento
+## Flujo de procesamiento (S6.4)
 
 ```text
-Mensaje del cliente
-        |
-        v
-Construcción del prompt
-        |
-        v
-Google Gemini API
-        |
-        v
-Extracción de información
-        |
-        v
-Conversión a objeto JSON
-        |
-        v
-Validación con Zod
-        |
-        v
-Pedido estructurado
-        |
-        v
-Revisión humana cuando corresponda
+SPA (React + Vite, proxy /api)
+  |  POST /api/mensajes + Idempotency-Key (cookie HttpOnly + CSRF)
+  v
+API Express (apps/api/src/servicios/extracciones.js)
+  |-- Tx 1 (SQLite): validar promotor + MENSAJES_RECIBIDOS + HISTORIAL + SOLICITUDES_IDEMPOTENTES (EN_PROCESO)
+  |-- Asíncrono (sin Tx abierta, renovación cada 30s, lease 90s): extraerPedido (src/extract.js -> Gemini + Zod)
+  |-- Tx 2 (SQLite, con fencing generacion + propietario_token): EXTRACCIONES (EXITOSA|SIN_PEDIDO|ERROR) + HISTORIAL + COMPLETADA (TTL 24h)
+  v
+Revisión y selección vigente (POST /api/mensajes/:id/seleccionar-extraccion, ADMIN/OPERADOR)
+  v
+Creación atómica de pedidos (POST /api/mensajes/:id/pedidos -> PEDIDOS + DETALLE_PEDIDO + HISTORIAL)
 ```
+
+> **Nota:** Los conectores reales de WhatsApp y Telegram **no** están implementados en S6.4; los mensajes provenientes de esos canales se ingresan manualmente mediante la SPA interna.
+
+## Instalación y ejecución (Windows 11 y Git Bash)
+
+1. Instalar dependencias del backend y de la SPA:
+   ```bash
+   npm install
+   npm install --prefix apps/web
+   ```
+2. Configurar `.env` a partir de `.env.example` (`GEMINI_API_KEY`, `PORT=3000`, `API_HOST=127.0.0.1`, `DB_PATH=data/green_gold.sqlite`). Nunca versionar `.env`.
+3. Crear el primer usuario administrador (para la base de demostración):
+   ```bash
+   DB_PATH=data/visualizacion-s64.sqlite npm run crear-admin
+   ```
+4. Iniciar el sistema completo (API Express + SPA Vite) con un solo comando:
+   ```bash
+   npm run dev:demo
+   ```
+   - Utiliza siempre la base SQLite `data/visualizacion-s64.sqlite` (si no existe, la inicializa y migra automáticamente sin crear administradores ni sobrescribir datos).
+   - Espera a que Express responda `GET /api/health` en `http://127.0.0.1:3000` antes de iniciar Vite en `http://127.0.0.1:5173`.
+   - Para detener ambos servidores ordenadamente, presiona `Ctrl+C`.
+   - También puedes iniciar por separado: `npm run api` y `npm run web`.
+5. Ejecutar todas las pruebas automatizadas (sin consumir cuota real de Gemini):
+   ```bash
+   npm test
+   ```
+6. Compilar la SPA para verificación de producción:
+   ```bash
+   npm run web:build
+   ```
+
+## Módulos de la SPA y permisos por rol (S6.5)
+
+| Módulo | `ADMINISTRADOR` | `OPERADOR_OPERACIONES` | `PROMOTOR` |
+|---|---|---|---|
+| Recepción | Recepción asistida (elige promotor) | Recepción asistida (elige promotor) | Envío directo atribuido a su sesión |
+| Mensajes y Extracciones | Consulta todos, reprocesa, selecciona vigente | Consulta todos, reprocesa, selecciona vigente | Consulta y reprocesa solo los propios |
+| Pedidos | Crea desde extracción vigente y consulta todos | Crea desde extracción vigente y consulta todos | Consulta solo sus propios pedidos |
+| Clientes | Consulta, crea, edita y activa/desactiva | Solo consulta | Solo consulta activos (proyección mínima) |
+| Productos | Consulta, crea, edita, activa/desactiva y crea familias | Solo consulta (incluye familias) | Solo consulta activos (proyección mínima) |
+| Promotores | Consulta, crea, edita y activa/desactiva | Solo consulta | Sin acceso en navegación |
+| Usuarios | Consulta, crea, edita, activa/desactiva y cambia contraseñas | Sin acceso (`403` en API) | Sin acceso (`403` en API) |
 
 ## Estado del desarrollo
 
-El proyecto se encuentra en fase de desarrollo incremental.
+### Implementado (hasta S6.4)
 
-### Implementado
+- [x] Extractor Gemini con validación Zod, caché local, reintentos y `promotorEsperado` (`src/`).
+- [x] Persistencia SQLite con migraciones `1.2.0`, `1.3.0` y `1.3.1` (`SOLICITUDES_IDEMPOTENTES` y `PEDIDOS.indice_extraccion`).
+- [x] API Express con autenticación por sesión en SQLite, CSRF, rate limit y control de roles (`apps/api/`).
+- [x] Recepción idempotente de mensajes (`POST /api/mensajes`), renovación de concesión (90s/30s), fencing durable y TTL de 24h.
+- [x] Consultas paginadas, reprocesamiento (`POST /api/mensajes/:id/extraer`), selección vigente y creación atómica de pedidos (`POST /api/mensajes/:id/pedidos`).
+- [x] SPA interna React + Vite (`apps/web/`) conectada vía proxy `/api`.
 
-- [x] Configuración inicial de Node.js.
-- [x] Integración con Google Gemini API.
-- [x] Gestión de variables de entorno.
-- [x] Construcción dinámica del prompt desde `SPEC.md`.
-- [x] Extracción de pedidos en formato JSON.
-- [x] Validación estructural mediante Zod.
-- [x] Validación de fechas y horas.
-- [x] Identificación de pedidos que requieren revisión.
+### Limitaciones pendientes para fases posteriores
 
-### Próximas etapas
-
-- [ ] Ampliación de pruebas automatizadas.
-- [ ] Implementación del flujo de revisión y aprobación humana.
-- [ ] Persistencia de pedidos en archivos CSV.
-- [ ] Integración con Google Sheets.
-- [ ] Gestión de errores y registros de procesamiento.
-- [ ] Incorporación de una interfaz para la gestión de pedidos.
+- [ ] Conectores reales de WhatsApp y Telegram.
+- [ ] Motor de precios, descuentos y reservas de inventario.
+- [ ] Despliegue productivo externo.
 
 ## Autor y contacto
 

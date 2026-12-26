@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { crearServicioPromotores } from "../apps/api/src/servicios/promotores.js";
 import { abrirBaseDatos, verificarIntegridad } from "../db/conexion.js";
-import { DDL_ESQUEMA_V1_2, TABLAS_MODELO_V1_3 } from "../db/esquema.js";
+import { DDL_ESQUEMA_V1_2, TABLAS_MODELO_V1_3, VERSION_ESQUEMA } from "../db/esquema.js";
 import { inicializarBaseDatos } from "../db/migraciones.js";
 
 function crearDbV12Previa() {
@@ -52,8 +52,8 @@ describe("Migración SQLite 1.3.0 e integridad de identidad/extracciones", () =>
     const ctx = crearDbV12Previa();
     try {
       const res1 = inicializarBaseDatos(ctx.db);
-      assert.equal(res1.versionActual, "1.3.0");
-      assert.deepEqual(res1.migracionesAplicadas, ["1.3.0"]);
+      assert.equal(res1.versionActual, VERSION_ESQUEMA);
+      assert.deepEqual(res1.migracionesAplicadas, ["1.3.0", "1.3.1"]);
 
       // Idempotencia
       const res2 = inicializarBaseDatos(ctx.db);

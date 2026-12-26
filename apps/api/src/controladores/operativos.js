@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { crearRepositorioClientes } from "../../../../db/repositorios/clientes.js";
+import { crearRepositorioFamilias } from "../../../../db/repositorios/familias.js";
 import { crearRepositorioHistorial } from "../../../../db/repositorios/historial.js";
 import { crearRepositorioMensajes } from "../../../../db/repositorios/mensajes.js";
 import { crearRepositorioPedidos } from "../../../../db/repositorios/pedidos.js";
@@ -48,6 +49,68 @@ const esquemaCrearPromotor = z
   })
   .strict();
 
+const esquemaActualizarPromotor = z
+  .object({
+    nombre: z.string().trim().min(1).max(120).optional(),
+    activo: z.union([z.literal(0), z.literal(1)]).optional(),
+  })
+  .strict();
+
+const esquemaCrearCliente = z
+  .object({
+    codigo_cliente: z.string().trim().min(1).max(60),
+    nombre: z.string().trim().min(1).max(150),
+    telefono: z.string().trim().max(40).nullable().optional(),
+    direccion_predeterminada: z.string().trim().max(300).nullable().optional(),
+    notas: z.string().trim().max(500).nullable().optional(),
+    activo: z.union([z.literal(0), z.literal(1)]).optional(),
+  })
+  .strict();
+
+const esquemaActualizarCliente = z
+  .object({
+    nombre: z.string().trim().min(1).max(150).optional(),
+    telefono: z.string().trim().max(40).nullable().optional(),
+    direccion_predeterminada: z.string().trim().max(300).nullable().optional(),
+    notas: z.string().trim().max(500).nullable().optional(),
+    activo: z.union([z.literal(0), z.literal(1)]).optional(),
+  })
+  .strict();
+
+const esquemaCrearFamilia = z
+  .object({
+    codigo_familia: z.string().trim().min(1).max(60),
+    nombre: z.string().trim().min(1).max(120),
+    descripcion: z.string().trim().max(300).nullable().optional(),
+    activo: z.union([z.literal(0), z.literal(1)]).optional(),
+  })
+  .strict();
+
+const esquemaCrearProducto = z
+  .object({
+    sku: z.string().trim().min(1).max(60),
+    familia_id: z.number().int().positive(),
+    tipo_producto: z.enum(["PROPIO", "ALIADO"]),
+    nombre_comercial: z.string().trim().min(1).max(150),
+    descripcion: z.string().trim().max(500).nullable().optional(),
+    unidad_inventario: z.string().trim().min(1).max(60),
+    cantidad_minima: z.number().positive().nullable().optional(),
+    activo: z.union([z.literal(0), z.literal(1)]).optional(),
+  })
+  .strict();
+
+const esquemaActualizarProducto = z
+  .object({
+    familia_id: z.number().int().positive().optional(),
+    tipo_producto: z.enum(["PROPIO", "ALIADO"]).optional(),
+    nombre_comercial: z.string().trim().min(1).max(150).optional(),
+    descripcion: z.string().trim().max(500).nullable().optional(),
+    unidad_inventario: z.string().trim().min(1).max(60).optional(),
+    cantidad_minima: z.number().positive().nullable().optional(),
+    activo: z.union([z.literal(0), z.literal(1)]).optional(),
+  })
+  .strict();
+
 const esquemaVincularCuentaExterna = z
   .object({
     canal: z.enum(["WHATSAPP", "TELEGRAM"]),
@@ -60,7 +123,16 @@ const esquemaVincularCuentaExterna = z
 const esquemaRecepcionMensaje = z
   .object({
     texto_original: z.string().trim().min(1),
-    referencia_temporal: z.string().trim().min(1).optional(),
+    referencia_temporal: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "La fecha de referencia debe tener formato YYYY-MM-DD.")
+      .refine((fecha) => {
+        const d = new Date(`${fecha}T00:00:00.000Z`);
+        return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === fecha;
+      }, "La fecha de referencia no es una fecha válida.")
+      .nullable()
+      .optional(),
     promotor_codigo: z.string().trim().optional(),
   })
   .strict();
@@ -71,11 +143,21 @@ const esquemaSeleccionExtraccion = z
   })
   .strict();
 
+const esquemaCrearPedidos = z
+  .object({
+    nota: z.string().trim().max(300).nullable().optional(),
+  })
+  .strict();
+
 /**
  * Controladores de negocio con proyección de campos y control de propiedad por rol.
  */
-export function crearControladoresOperativos(db, { servicioPromotores }) {
+export function crearControladoresOperativos(
+  db,
+  { servicioPromotores, servicioExtracciones, servicioPedidos }
+) {
   const repoClientes = crearRepositorioClientes(db);
+  const repoFamilias = crearRepositorioFamilias(db);
   const repoProductos = crearRepositorioProductos(db);
   const repoPedidos = crearRepositorioPedidos(db);
   const repoPromotores = crearRepositorioPromotores(db);
@@ -84,8 +166,14 @@ export function crearControladoresOperativos(db, { servicioPromotores }) {
 
   function listarClientes(req, res) {
     const esPromotor = req.usuario.rol === "PROMOTOR";
+    const activoQuery =
+      req.query.activo === "1" || req.query.activo === "true"
+        ? true
+        : req.query.activo === "0" || req.query.activo === "false"
+          ? false
+          : undefined;
     const clientes = repoClientes.listar({
-      activo: esPromotor ? true : undefined,
+      activo: esPromotor ? true : activoQuery,
       busqueda:
         typeof req.query.busqueda === "string" ? req.query.busqueda : undefined,
     });
@@ -98,10 +186,159 @@ export function crearControladoresOperativos(db, { servicioPromotores }) {
     });
   }
 
+  function crearCliente(req, res, next) {
+    const parsed = esquemaCrearCliente.safeParse(req.body);
+    if (!parsed.success) {
+      return next(
+        errorHttp(
+          400,
+          "VALIDACION_FALLIDA",
+          parsed.error.issues.map((i) => i.message).join("; ")
+        )
+      );
+    }
+
+    try {
+      const ahoraIso = new Date().toISOString();
+      const cliente = ejecutarTransaccion(db, () => {
+        const creado = repoClientes.crear(parsed.data);
+        repoHistorial.registrar({
+          entidad: "CLIENTES",
+          entidad_id: creado.cliente_id,
+          accion: "CREAR_CLIENTE",
+          valor_anterior: null,
+          valor_nuevo: JSON.stringify(creado),
+          nota: `Alta de cliente ${creado.codigo_cliente}`,
+          usuario_id: req.usuario.usuario_id,
+          fecha_hora: ahoraIso,
+        });
+        return creado;
+      });
+      return res.status(201).json({ ok: true, cliente });
+    } catch (error) {
+      if (String(error?.message).includes("UNIQUE")) {
+        return next(
+          errorHttp(409, "CLIENTE_DUPLICADO", "El código de cliente ya existe.")
+        );
+      }
+      return next(error);
+    }
+  }
+
+  function actualizarCliente(req, res, next) {
+    const clienteId = Number(req.params.id);
+    if (!Number.isInteger(clienteId) || clienteId <= 0) {
+      return next(errorHttp(400, "ID_INVALIDO", "ID de cliente inválido."));
+    }
+
+    const parsed = esquemaActualizarCliente.safeParse(req.body);
+    if (!parsed.success || Object.keys(parsed.data).length === 0) {
+      return next(
+        errorHttp(400, "VALIDACION_FALLIDA", "Datos de actualización inválidos.")
+      );
+    }
+
+    const anterior = repoClientes.buscarPorId(clienteId);
+    if (!anterior) {
+      return next(errorHttp(404, "NO_ENCONTRADO", "Cliente no encontrado."));
+    }
+
+    const ahoraIso = new Date().toISOString();
+    const cliente = ejecutarTransaccion(db, () => {
+      const actualizado = repoClientes.actualizar(clienteId, parsed.data);
+      repoHistorial.registrar({
+        entidad: "CLIENTES",
+        entidad_id: clienteId,
+        accion: "ACTUALIZAR_CLIENTE",
+        valor_anterior: JSON.stringify(anterior),
+        valor_nuevo: JSON.stringify(actualizado),
+        nota: `Actualización de cliente ${actualizado.codigo_cliente}`,
+        usuario_id: req.usuario.usuario_id,
+        fecha_hora: ahoraIso,
+      });
+      return actualizado;
+    });
+
+    return res.status(200).json({ ok: true, cliente });
+  }
+
+  function listarFamilias(req, res) {
+    const activo =
+      req.query.activo === "1" || req.query.activo === "true"
+        ? true
+        : req.query.activo === "0" || req.query.activo === "false"
+          ? false
+          : undefined;
+    const familias = repoFamilias.listar({
+      activo,
+      busqueda:
+        typeof req.query.busqueda === "string" ? req.query.busqueda : undefined,
+    });
+    return res.status(200).json({ ok: true, familias });
+  }
+
+  function crearFamilia(req, res, next) {
+    const parsed = esquemaCrearFamilia.safeParse(req.body);
+    if (!parsed.success) {
+      return next(
+        errorHttp(
+          400,
+          "VALIDACION_FALLIDA",
+          parsed.error.issues.map((i) => i.message).join("; ")
+        )
+      );
+    }
+
+    try {
+      const ahoraIso = new Date().toISOString();
+      const familia = ejecutarTransaccion(db, () => {
+        const creada = repoFamilias.crear(parsed.data);
+        repoHistorial.registrar({
+          entidad: "FAMILIAS_PRODUCTO",
+          entidad_id: creada.familia_id,
+          accion: "CREAR_FAMILIA",
+          valor_anterior: null,
+          valor_nuevo: JSON.stringify(creada),
+          nota: `Alta de familia ${creada.codigo_familia}`,
+          usuario_id: req.usuario.usuario_id,
+          fecha_hora: ahoraIso,
+        });
+        return creada;
+      });
+      return res.status(201).json({ ok: true, familia });
+    } catch (error) {
+      if (String(error?.message).includes("UNIQUE")) {
+        return next(
+          errorHttp(409, "FAMILIA_DUPLICADA", "El código o nombre de familia ya existe.")
+        );
+      }
+      return next(error);
+    }
+  }
+
   function listarProductos(req, res) {
     const esPromotor = req.usuario.rol === "PROMOTOR";
+    const familiaId =
+      req.query.familia_id !== undefined && req.query.familia_id !== ""
+        ? Number(req.query.familia_id)
+        : undefined;
+    const activoQuery =
+      req.query.activo === "1" || req.query.activo === "true"
+        ? true
+        : req.query.activo === "0" || req.query.activo === "false"
+          ? false
+          : undefined;
+    const tipoQuery =
+      !esPromotor &&
+      (req.query.tipo_producto === "PROPIO" || req.query.tipo_producto === "ALIADO")
+        ? req.query.tipo_producto
+        : undefined;
+
     const productos = repoProductos.listar({
-      activo: esPromotor ? true : undefined,
+      familia_id:
+        Number.isInteger(familiaId) && familiaId > 0 ? familiaId : undefined,
+      tipo_producto: tipoQuery,
+      activo: esPromotor ? true : activoQuery,
       busqueda:
         typeof req.query.busqueda === "string" ? req.query.busqueda : undefined,
     });
@@ -114,21 +351,151 @@ export function crearControladoresOperativos(db, { servicioPromotores }) {
     });
   }
 
-  function listarPedidos(req, res) {
-    const esPromotor = req.usuario.rol === "PROMOTOR";
-    const promotorCodigo = esPromotor
-      ? req.usuario.promotor_codigo
-      : typeof req.query.promotor_codigo === "string"
-        ? req.query.promotor_codigo
-        : undefined;
+  function crearProducto(req, res, next) {
+    const parsed = esquemaCrearProducto.safeParse(req.body);
+    if (!parsed.success) {
+      return next(
+        errorHttp(
+          400,
+          "VALIDACION_FALLIDA",
+          parsed.error.issues.map((i) => i.message).join("; ")
+        )
+      );
+    }
 
-    const pedidos = repoPedidos.listar({
-      promotor_codigo: promotorCodigo,
+    const familia = repoFamilias.buscarPorId(parsed.data.familia_id);
+    if (!familia) {
+      return next(
+        errorHttp(400, "FAMILIA_INVALIDA", "La familia de producto indicada no existe.")
+      );
+    }
+
+    try {
+      const ahoraIso = new Date().toISOString();
+      const producto = ejecutarTransaccion(db, () => {
+        const creado = repoProductos.crear(parsed.data);
+        repoHistorial.registrar({
+          entidad: "PRODUCTOS",
+          entidad_id: creado.producto_id,
+          accion: "CREAR_PRODUCTO",
+          valor_anterior: null,
+          valor_nuevo: JSON.stringify(creado),
+          nota: `Alta de producto ${creado.sku}`,
+          usuario_id: req.usuario.usuario_id,
+          fecha_hora: ahoraIso,
+        });
+        return creado;
+      });
+      return res.status(201).json({ ok: true, producto });
+    } catch (error) {
+      if (String(error?.message).includes("UNIQUE")) {
+        return next(
+          errorHttp(409, "SKU_DUPLICADO", "El SKU del producto ya existe.")
+        );
+      }
+      return next(error);
+    }
+  }
+
+  function actualizarProducto(req, res, next) {
+    const productoId = Number(req.params.id);
+    if (!Number.isInteger(productoId) || productoId <= 0) {
+      return next(errorHttp(400, "ID_INVALIDO", "ID de producto inválido."));
+    }
+
+    const parsed = esquemaActualizarProducto.safeParse(req.body);
+    if (!parsed.success || Object.keys(parsed.data).length === 0) {
+      return next(
+        errorHttp(400, "VALIDACION_FALLIDA", "Datos de actualización inválidos.")
+      );
+    }
+
+    const anterior = repoProductos.buscarPorId(productoId);
+    if (!anterior) {
+      return next(errorHttp(404, "NO_ENCONTRADO", "Producto no encontrado."));
+    }
+
+    if (parsed.data.familia_id !== undefined) {
+      const familia = repoFamilias.buscarPorId(parsed.data.familia_id);
+      if (!familia) {
+        return next(
+          errorHttp(400, "FAMILIA_INVALIDA", "La familia de producto indicada no existe.")
+        );
+      }
+    }
+
+    try {
+      const ahoraIso = new Date().toISOString();
+      const producto = ejecutarTransaccion(db, () => {
+        const actualizado = repoProductos.actualizar(productoId, parsed.data);
+        repoHistorial.registrar({
+          entidad: "PRODUCTOS",
+          entidad_id: productoId,
+          accion: "ACTUALIZAR_PRODUCTO",
+          valor_anterior: JSON.stringify(anterior),
+          valor_nuevo: JSON.stringify(actualizado),
+          nota: `Actualización de producto ${actualizado.sku}`,
+          usuario_id: req.usuario.usuario_id,
+          fecha_hora: ahoraIso,
+        });
+        return actualizado;
+      });
+      return res.status(200).json({ ok: true, producto });
+    } catch (error) {
+      const msg = String(error?.message ?? "");
+      if (
+        msg.includes("No se puede cambiar") ||
+        msg.includes("FOREIGN KEY") ||
+        msg.includes("constraint")
+      ) {
+        return next(
+          errorHttp(409, "INTEGRIDAD_CATALOGO", error.message)
+        );
+      }
+      return next(error);
+    }
+  }
+
+  function listarPedidos(req, res) {
+    const resultado = servicioPedidos.listarPedidos({
+      usuario: req.usuario,
+      promotorCodigo:
+        typeof req.query.promotor_codigo === "string" &&
+        req.query.promotor_codigo.trim() !== ""
+          ? req.query.promotor_codigo.trim()
+          : undefined,
       estado:
-        typeof req.query.estado === "string" ? req.query.estado : undefined,
+        typeof req.query.estado === "string" && req.query.estado.trim() !== ""
+          ? req.query.estado.trim()
+          : undefined,
+      busqueda:
+        typeof req.query.busqueda === "string" ? req.query.busqueda : undefined,
+      extraccionId:
+        req.query.extraccion_id !== undefined
+          ? Number(req.query.extraccion_id)
+          : undefined,
+      pagina: req.query.pagina,
+      limite: req.query.limite,
     });
 
-    return res.status(200).json({ ok: true, pedidos });
+    return res.status(200).json({ ok: true, ...resultado });
+  }
+
+  function obtenerPedido(req, res, next) {
+    const pedidoId = Number(req.params.id);
+    if (!Number.isInteger(pedidoId) || pedidoId <= 0) {
+      return next(errorHttp(400, "ID_INVALIDO", "ID de pedido inválido."));
+    }
+
+    try {
+      const resultado = servicioPedidos.obtenerPedidoDetalle({
+        pedidoId,
+        usuario: req.usuario,
+      });
+      return res.status(200).json({ ok: true, ...resultado });
+    } catch (error) {
+      return next(error);
+    }
   }
 
   function listarHistorial(req, res) {
@@ -172,7 +539,17 @@ export function crearControladoresOperativos(db, { servicioPromotores }) {
       });
     }
 
-    const promotores = repoPromotores.listar();
+    const activoQuery =
+      req.query.activo === "1" || req.query.activo === "true"
+        ? true
+        : req.query.activo === "0" || req.query.activo === "false"
+          ? false
+          : undefined;
+    const promotores = repoPromotores.listar({
+      activo: activoQuery,
+      busqueda:
+        typeof req.query.busqueda === "string" ? req.query.busqueda : undefined,
+    });
     return res.status(200).json({ ok: true, promotores });
   }
 
@@ -189,7 +566,21 @@ export function crearControladoresOperativos(db, { servicioPromotores }) {
     }
 
     try {
-      const promotor = repoPromotores.crear(parsed.data);
+      const ahoraIso = new Date().toISOString();
+      const promotor = ejecutarTransaccion(db, () => {
+        const creado = repoPromotores.crear(parsed.data);
+        repoHistorial.registrar({
+          entidad: "PROMOTORES",
+          entidad_id: creado.promotor_id,
+          accion: "CREAR_PROMOTOR",
+          valor_anterior: null,
+          valor_nuevo: JSON.stringify(creado),
+          nota: `Alta de promotor ${creado.codigo_promotor}`,
+          usuario_id: req.usuario.usuario_id,
+          fecha_hora: ahoraIso,
+        });
+        return creado;
+      });
       return res.status(201).json({ ok: true, promotor });
     } catch (error) {
       if (String(error?.message).includes("UNIQUE")) {
@@ -199,6 +590,43 @@ export function crearControladoresOperativos(db, { servicioPromotores }) {
       }
       return next(error);
     }
+  }
+
+  function actualizarPromotor(req, res, next) {
+    const promotorId = Number(req.params.id);
+    if (!Number.isInteger(promotorId) || promotorId <= 0) {
+      return next(errorHttp(400, "ID_INVALIDO", "ID de promotor inválido."));
+    }
+
+    const parsed = esquemaActualizarPromotor.safeParse(req.body);
+    if (!parsed.success || Object.keys(parsed.data).length === 0) {
+      return next(
+        errorHttp(400, "VALIDACION_FALLIDA", "Datos de actualización inválidos.")
+      );
+    }
+
+    const anterior = repoPromotores.buscarPorId(promotorId);
+    if (!anterior) {
+      return next(errorHttp(404, "NO_ENCONTRADO", "Promotor no encontrado."));
+    }
+
+    const ahoraIso = new Date().toISOString();
+    const promotor = ejecutarTransaccion(db, () => {
+      const actualizado = repoPromotores.actualizar(promotorId, parsed.data);
+      repoHistorial.registrar({
+        entidad: "PROMOTORES",
+        entidad_id: promotorId,
+        accion: "ACTUALIZAR_PROMOTOR",
+        valor_anterior: JSON.stringify(anterior),
+        valor_nuevo: JSON.stringify(actualizado),
+        nota: `Actualización de promotor ${actualizado.codigo_promotor}`,
+        usuario_id: req.usuario.usuario_id,
+        fecha_hora: ahoraIso,
+      });
+      return actualizado;
+    });
+
+    return res.status(200).json({ ok: true, promotor });
   }
 
   function vincularCuentaExterna(req, res, next) {
@@ -224,7 +652,7 @@ export function crearControladoresOperativos(db, { servicioPromotores }) {
     }
   }
 
-  function recibirMensajeSpa(req, res, next) {
+  async function recibirMensajeSpa(req, res, next) {
     const parsed = esquemaRecepcionMensaje.safeParse(req.body);
     if (!parsed.success) {
       return next(
@@ -237,52 +665,117 @@ export function crearControladoresOperativos(db, { servicioPromotores }) {
     }
 
     try {
-      let promotor;
-      if (req.usuario.rol === "PROMOTOR") {
-        // Ignora cualquier promotor_codigo enviado por el navegador: resuelve desde sesión.
-        promotor = servicioPromotores.validarPromotorActivoPorId(
-          req.usuario.promotor_id
-        );
-      } else {
-        // Recepción asistida por ADMINISTRADOR u OPERADOR_OPERACIONES (D2)
-        promotor = servicioPromotores.validarPromotorActivoPorCodigo(
-          parsed.data.promotor_codigo
-        );
-      }
-
-      const ahoraIso = new Date().toISOString();
-      const mensaje = ejecutarTransaccion(db, () => {
-        const creado = repoMensajes.crearMensaje({
-          canal: "SPA",
-          promotor_id: promotor.promotor_id,
-          recibido_por_usuario_id: req.usuario.usuario_id,
-          texto_original: parsed.data.texto_original,
-          referencia_temporal:
-            parsed.data.referencia_temporal ?? ahoraIso.slice(0, 10),
-          recibido_en: ahoraIso,
-        });
-
-        repoHistorial.registrar({
-          entidad: "MENSAJES_RECIBIDOS",
-          entidad_id: creado.mensaje_id,
-          accion: "RECIBIR_MENSAJE_SPA",
-          valor_anterior: null,
-          valor_nuevo: JSON.stringify({
-            promotor_codigo: promotor.codigo_promotor,
-            recibido_por_usuario_id: req.usuario.usuario_id,
-          }),
-          nota:
-            req.usuario.rol === "PROMOTOR"
-              ? "Recepción directa de promotor"
-              : "Recepción asistida",
-          usuario_id: req.usuario.usuario_id,
-          fecha_hora: ahoraIso,
-        });
-
-        return creado;
+      const claveIdempotencia = req.get("idempotency-key");
+      const resultado = await servicioExtracciones.recibirYExtraerMensaje({
+        usuario: req.usuario,
+        claveIdempotencia,
+        textoOriginal: parsed.data.texto_original,
+        referenciaTemporalCliente: parsed.data.referencia_temporal ?? null,
+        promotorCodigoBody: parsed.data.promotor_codigo,
       });
 
-      return res.status(201).json({ ok: true, mensaje });
+      return res.status(resultado.statusCode).json({
+        ok: true,
+        ...(resultado.idempotente ? { idempotente: true } : {}),
+        mensaje: resultado.mensaje,
+        extraccion: resultado.extraccion,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  }
+
+  function listarMensajes(req, res) {
+    const promotorId =
+      req.query.promotor_id !== undefined && req.query.promotor_id !== ""
+        ? Number(req.query.promotor_id)
+        : undefined;
+
+    const resultado = servicioExtracciones.listarMensajes({
+      usuario: req.usuario,
+      promotorId:
+        Number.isInteger(promotorId) && promotorId > 0 ? promotorId : undefined,
+      canal:
+        typeof req.query.canal === "string" && req.query.canal.trim() !== ""
+          ? req.query.canal.trim()
+          : undefined,
+      busqueda:
+        typeof req.query.busqueda === "string" ? req.query.busqueda : undefined,
+      estadoExtraccion:
+        typeof req.query.estado_extraccion === "string" &&
+        req.query.estado_extraccion.trim() !== ""
+          ? req.query.estado_extraccion.trim()
+          : undefined,
+      pagina: req.query.pagina,
+      limite: req.query.limite,
+    });
+
+    return res.status(200).json({ ok: true, ...resultado });
+  }
+
+  function obtenerMensaje(req, res, next) {
+    const mensajeId = Number(req.params.id);
+    if (!Number.isInteger(mensajeId) || mensajeId <= 0) {
+      return next(errorHttp(400, "ID_INVALIDO", "ID de mensaje inválido."));
+    }
+
+    try {
+      const resultado = servicioExtracciones.obtenerMensajeDetalle({
+        mensajeId,
+        usuario: req.usuario,
+      });
+      return res.status(200).json({ ok: true, ...resultado });
+    } catch (error) {
+      return next(error);
+    }
+  }
+
+  async function reprocesarMensaje(req, res, next) {
+    const mensajeId = Number(req.params.id);
+    if (!Number.isInteger(mensajeId) || mensajeId <= 0) {
+      return next(errorHttp(400, "ID_INVALIDO", "ID de mensaje inválido."));
+    }
+
+    try {
+      const resultado = await servicioExtracciones.reprocesarMensaje({
+        mensajeId,
+        usuario: req.usuario,
+      });
+      return res.status(201).json({ ok: true, ...resultado });
+    } catch (error) {
+      return next(error);
+    }
+  }
+
+  function crearPedidosDesdeExtraccion(req, res, next) {
+    const mensajeId = Number(req.params.id);
+    if (!Number.isInteger(mensajeId) || mensajeId <= 0) {
+      return next(errorHttp(400, "ID_INVALIDO", "ID de mensaje inválido."));
+    }
+
+    const cuerpo = req.body ?? {};
+    const parsed = esquemaCrearPedidos.safeParse(cuerpo);
+    if (!parsed.success) {
+      return next(
+        errorHttp(
+          400,
+          "VALIDACION_FALLIDA",
+          parsed.error.issues.map((i) => i.message).join("; ")
+        )
+      );
+    }
+
+    try {
+      const resultado = servicioPedidos.crearPedidosDesdeExtraccion({
+        mensajeId,
+        usuario: req.usuario,
+        nota: parsed.data.nota ?? null,
+      });
+      return res.status(resultado.idempotente ? 200 : 201).json({
+        ok: true,
+        ...(resultado.idempotente ? { idempotente: true } : {}),
+        pedidos: resultado.pedidos,
+      });
     } catch (error) {
       return next(error);
     }
@@ -344,13 +837,25 @@ export function crearControladoresOperativos(db, { servicioPromotores }) {
 
   return {
     listarClientes,
+    crearCliente,
+    actualizarCliente,
+    listarFamilias,
+    crearFamilia,
     listarProductos,
+    crearProducto,
+    actualizarProducto,
     listarPedidos,
+    obtenerPedido,
     listarHistorial,
     listarPromotores,
     crearPromotor,
+    actualizarPromotor,
     vincularCuentaExterna,
+    listarMensajes,
+    obtenerMensaje,
     recibirMensajeSpa,
+    reprocesarMensaje,
     seleccionarExtraccion,
+    crearPedidosDesdeExtraccion,
   };
 }

@@ -172,10 +172,86 @@ export function crearRepositorioMensajes(db) {
     return buscarMensajePorId(mensaje_id);
   }
 
+  function listarMensajesPaginado({
+    promotor_id,
+    canal,
+    busqueda,
+    estado_extraccion,
+    limite = 20,
+    offset = 0,
+  } = {}) {
+    const condiciones = [];
+    const params = [];
+
+    if (promotor_id !== undefined) {
+      condiciones.push("m.promotor_id = ?");
+      params.push(promotor_id);
+    }
+    if (canal !== undefined) {
+      condiciones.push("m.canal = ?");
+      params.push(canal);
+    }
+    if (busqueda !== undefined && String(busqueda).trim() !== "") {
+      condiciones.push(
+        "(m.texto_original LIKE ? OR p.codigo_promotor LIKE ? OR p.nombre LIKE ?)"
+      );
+      const patron = `%${String(busqueda).trim()}%`;
+      params.push(patron, patron, patron);
+    }
+    if (estado_extraccion !== undefined) {
+      if (estado_extraccion === "SIN_SELECCION") {
+        condiciones.push("m.extraccion_seleccionada_id IS NULL");
+      } else {
+        condiciones.push(
+          `EXISTS (
+            SELECT 1 FROM EXTRACCIONES ex
+            WHERE ex.mensaje_id = m.mensaje_id AND ex.estado = ?
+          )`
+        );
+        params.push(estado_extraccion);
+      }
+    }
+
+    const where =
+      condiciones.length > 0 ? `WHERE ${condiciones.join(" AND ")}` : "";
+
+    const totalFila = db
+      .prepare(
+        `SELECT COUNT(*) AS total
+         FROM MENSAJES_RECIBIDOS m
+         INNER JOIN PROMOTORES p ON p.promotor_id = m.promotor_id
+         ${where};`
+      )
+      .get(...params);
+
+    const items = db
+      .prepare(
+        `SELECT m.*,
+                p.codigo_promotor,
+                p.nombre AS promotor_nombre,
+                es.estado AS extraccion_vigente_estado,
+                (SELECT COUNT(*) FROM EXTRACCIONES e WHERE e.mensaje_id = m.mensaje_id) AS total_extracciones,
+                (SELECT e2.estado FROM EXTRACCIONES e2 WHERE e2.mensaje_id = m.mensaje_id ORDER BY e2.extraccion_id DESC LIMIT 1) AS ultima_extraccion_estado
+         FROM MENSAJES_RECIBIDOS m
+         INNER JOIN PROMOTORES p ON p.promotor_id = m.promotor_id
+         LEFT JOIN EXTRACCIONES es ON es.extraccion_id = m.extraccion_seleccionada_id
+         ${where}
+         ORDER BY m.mensaje_id DESC
+         LIMIT ? OFFSET ?;`
+      )
+      .all(...params, limite, offset);
+
+    return {
+      items,
+      total: Number(totalFila?.total ?? 0),
+    };
+  }
+
   return {
     crearMensaje,
     buscarMensajePorId,
     listarMensajes,
+    listarMensajesPaginado,
     crearExtraccion,
     buscarExtraccionPorId,
     listarExtracciones,

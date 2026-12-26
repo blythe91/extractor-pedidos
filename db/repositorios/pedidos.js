@@ -100,6 +100,7 @@ export function crearRepositorioPedidos(db) {
     ambiguedades = null,
     faltantes = null,
     extraccion_id = null,
+    indice_extraccion = null,
   }) {
     const res = db
       .prepare(
@@ -107,8 +108,8 @@ export function crearRepositorioPedidos(db) {
           codigo_pedido, promotor_codigo, cliente_id, cliente_nombre_snapshot,
           cliente_telefono_snapshot, fecha_pedido, fecha_entrega, hora_entrega,
           direccion_entrega_snapshot, modalidad_entrega, metodo_pago_preferido,
-          estado, notas, ambiguedades, faltantes, extraccion_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
+          estado, notas, ambiguedades, faltantes, extraccion_id, indice_extraccion
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
       )
       .run(
         codigo_pedido,
@@ -126,7 +127,8 @@ export function crearRepositorioPedidos(db) {
         notas ?? null,
         ambiguedades ?? null,
         faltantes ?? null,
-        extraccion_id ?? null
+        extraccion_id ?? null,
+        indice_extraccion ?? null
       );
 
     return buscarPorId(Number(res.lastInsertRowid));
@@ -324,6 +326,9 @@ export function crearRepositorioPedidos(db) {
            p.notas AS p_notas,
            p.ambiguedades AS p_ambiguedades,
            p.faltantes AS p_faltantes,
+           p.extraccion_id AS p_extraccion_id,
+           p.indice_extraccion AS p_indice_extraccion,
+           e.mensaje_id AS e_mensaje_id,
            c.codigo_cliente AS c_codigo_cliente,
            c.nombre AS c_nombre_confirmado,
            dp.detalle_id AS d_detalle_id,
@@ -347,6 +352,7 @@ export function crearRepositorioPedidos(db) {
            dp.notas AS d_notas
          FROM PEDIDOS p
          LEFT JOIN CLIENTES c ON c.cliente_id = p.cliente_id
+         LEFT JOIN EXTRACCIONES e ON e.extraccion_id = p.extraccion_id
          LEFT JOIN DETALLE_PEDIDO dp ON dp.pedido_id = p.pedido_id
          WHERE p.pedido_id = ?
          ORDER BY dp.detalle_id ASC;`
@@ -399,9 +405,77 @@ export function crearRepositorioPedidos(db) {
       notas: primera.p_notas,
       ambiguedades: primera.p_ambiguedades,
       faltantes: primera.p_faltantes,
+      extraccion_id: primera.p_extraccion_id,
+      indice_extraccion: primera.p_indice_extraccion,
+      mensaje_id: primera.e_mensaje_id ?? null,
       codigo_cliente: primera.c_codigo_cliente,
       cliente_nombre_confirmado: primera.c_nombre_confirmado,
       detalles,
+    };
+  }
+
+  function listarPorExtraccion(extraccionId) {
+    return db
+      .prepare(
+        `SELECT * FROM PEDIDOS
+         WHERE extraccion_id = ?
+         ORDER BY indice_extraccion ASC, pedido_id ASC;`
+      )
+      .all(extraccionId);
+  }
+
+  function listarPaginado({
+    promotor_codigo,
+    estado,
+    busqueda,
+    extraccion_id,
+    limite = 20,
+    offset = 0,
+  } = {}) {
+    const condiciones = [];
+    const params = [];
+
+    if (promotor_codigo !== undefined) {
+      condiciones.push("p.promotor_codigo = ?");
+      params.push(promotor_codigo);
+    }
+    if (estado !== undefined) {
+      condiciones.push("p.estado = ?");
+      params.push(estado);
+    }
+    if (extraccion_id !== undefined) {
+      condiciones.push("p.extraccion_id = ?");
+      params.push(extraccion_id);
+    }
+    if (busqueda !== undefined && String(busqueda).trim() !== "") {
+      condiciones.push(
+        "(p.codigo_pedido LIKE ? OR p.cliente_nombre_snapshot LIKE ? OR p.promotor_codigo LIKE ?)"
+      );
+      const patron = `%${String(busqueda).trim()}%`;
+      params.push(patron, patron, patron);
+    }
+
+    const where =
+      condiciones.length > 0 ? `WHERE ${condiciones.join(" AND ")}` : "";
+
+    const totalFila = db
+      .prepare(`SELECT COUNT(*) AS total FROM PEDIDOS p ${where};`)
+      .get(...params);
+
+    const items = db
+      .prepare(
+        `SELECT p.*, e.mensaje_id
+         FROM PEDIDOS p
+         LEFT JOIN EXTRACCIONES e ON e.extraccion_id = p.extraccion_id
+         ${where}
+         ORDER BY p.pedido_id DESC
+         LIMIT ? OFFSET ?;`
+      )
+      .all(...params, limite, offset);
+
+    return {
+      items,
+      total: Number(totalFila?.total ?? 0),
     };
   }
 
@@ -411,6 +485,8 @@ export function crearRepositorioPedidos(db) {
     buscarPorCodigo,
     buscarConDetalles,
     listar,
+    listarPorExtraccion,
+    listarPaginado,
     actualizar,
     agregarDetalle,
     buscarDetallePorId,

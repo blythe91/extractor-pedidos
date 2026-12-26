@@ -18,6 +18,35 @@ import { crearRepositorioProductos } from "../db/repositorios/productos.js";
 import { crearRepositorioPromotores } from "../db/repositorios/promotores.js";
 import { crearRepositorioUsuarios } from "../db/repositorios/usuarios.js";
 
+function crearExtractorStub() {
+  return async (_texto, { fechaReferencia, promotorEsperado }) => ({
+    promotor_codigo: promotorEsperado,
+    pedidos: [
+      {
+        cliente: "Cliente Prueba",
+        fecha_entrega: fechaReferencia ?? "2026-12-23",
+        hora_entrega: null,
+        direccion: null,
+        modalidad_entrega: null,
+        metodo_pago: null,
+        items: [
+          {
+            producto: "salchicha tradicional",
+            sku: "GG-001",
+            cantidad: 2,
+            unidad: "cajas",
+            notas: null,
+          },
+        ],
+        notas: null,
+        ambiguedades: [],
+        faltantes: [],
+        requiere_revision: false,
+      },
+    ],
+  });
+}
+
 function crearContextoApi({ entorno = "test", ahora } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "gg-auth-"));
   const rutaDb = join(dir, "auth.sqlite");
@@ -27,13 +56,22 @@ function crearContextoApi({ entorno = "test", ahora } = {}) {
     DB_PATH: rutaDb,
     API_ORIGENES_PERMITIDOS: "http://localhost:5173,http://127.0.0.1:3000",
   });
+  const extractorStub = crearExtractorStub();
 
   const app = crearApp({
     config,
     db: gestor.db,
+    extraerPedido: extractorStub,
     configurarRutasExtra(instancia) {
       if (ahora) {
-        instancia.use("/api-reloj", crearEnrutadorApi(config, { db: gestor.db, ahora }));
+        instancia.use(
+          "/api-reloj",
+          crearEnrutadorApi(config, {
+            db: gestor.db,
+            ahora,
+            extraerPedido: extractorStub,
+          })
+        );
       }
     },
   });
@@ -444,6 +482,7 @@ describe("S6.3 — Autenticación, sesiones, CSRF, roles y proyecciones", () => 
           headers: {
             cookie: loginProm.cookie,
             "content-type": "application/json",
+            "idempotency-key": "test-auth-msg-1",
           },
           body: JSON.stringify({
             texto_original: "Nuevo pedido",
@@ -474,6 +513,7 @@ describe("S6.3 — Autenticación, sesiones, CSRF, roles y proyecciones", () => 
           headers: {
             cookie: loginOp.cookie,
             "content-type": "application/json",
+            "idempotency-key": "test-auth-msg-2",
           },
           body: JSON.stringify({
             texto_original: "Pedido asistido",
@@ -488,6 +528,7 @@ describe("S6.3 — Autenticación, sesiones, CSRF, roles y proyecciones", () => 
           headers: {
             cookie: loginOp.cookie,
             "content-type": "application/json",
+            "idempotency-key": "test-auth-msg-3",
           },
           body: JSON.stringify({
             texto_original: "Pedido asistido válido",

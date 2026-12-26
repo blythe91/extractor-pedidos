@@ -4,7 +4,7 @@
 >
 > Leer completo antes de proponer cambios. Las secciones están marcadas como **[IMPLEMENTADO]**, **[PROPUESTO]** o **[PENDIENTE DE DECISIÓN]**. No tratar lo propuesto como existente.
 >
-> **Estado general:** S1, S2, S3, S4 y S5 completadas e integradas en `main` (`108/108` pruebas automatizadas aprobadas en 10 suites). Fase **S6.0** cerrada documentalmente; **S6.1** (esqueleto Express) integrada en `S6` (`114/114` pruebas); **S6.2** (integración Express + SQLite) implementada en la rama `S6.2` (`120/120` pruebas aprobadas en 12 suites).
+> **Estado general:** S1–S5 en `main`; S6.1–S6.4 integradas; **S6.5 implementada en rama `S6.4`** (arranque unificado `npm run dev:demo` sobre `data/visualizacion-s64.sqlite` y módulos de administración en SPA y API para Usuarios, Promotores, Clientes, Familias y Productos). Conectores reales de WhatsApp y Telegram siguen diferidos.
 
 ---
 
@@ -675,8 +675,10 @@ Ritmo: dos sesiones de dos horas por semana.
 | S5 | Capa de persistencia SQLite (repositorios y transacciones) | 15 repositorios, transacciones y pruebas aprobadas (`108/108`) | COMPLETADA (en `main`) |
 | S6.0 | Auditoría final, arquitectura, contratos REST y cierre documental | Diseño S6 y actualización de `SPEC.md` y `CONTEXT.md` (sin código) | EN CIERRE |
 | S6.1 | Esqueleto de `apps/api` (Express, Zod, `/api/health`, errores, cierre ordenado) | API base probada (`114/114`) | COMPLETADA (en `S6`) |
-| S6.2 | Integración de Express con SQLite (ciclo de vida, conexión compartida, salud y cierre) | API integrada con SQLite (`120/120`) | IMPLEMENTADA (en rama `S6.2`) |
-| S6.3–S6.9 | Migración `1.3.0`, auth, recepción, pedidos y frontend React | Aplicaciones `apps/api` y `apps/web` probadas | PENDIENTE |
+| S6.2 | Integración de Express con SQLite (ciclo de vida, conexión compartida, salud y cierre) | API integrada con SQLite (`120/120`) | COMPLETADA |
+| S6.3 | Migración `1.3.0`, autenticación, sesiones, CSRF, roles y proyecciones | Auth y RBAC probados (`130/130`) | COMPLETADA |
+| S6.4 | Integración extractor + idempotencia (`1.3.1`) + pedidos + SPA React/Vite | Flujo completo SPA → API → Extractor → Pedidos | COMPLETADA (en rama `S6.4`) |
+| S6.5 | Arranque unificado (`npm run dev:demo`) y módulos de administración SPA/API | Usuarios, Promotores, Clientes y Productos | COMPLETADA (en rama `S6.4`) |
 | S7 | Trazabilidad e historial operativo | Flujo con historial completo | PENDIENTE |
 | S8 | Indicadores SQL y exportación CSV | Reporte y retrospectiva | PENDIENTE |
 | S9 (opcional) | Interfaz sobre Sheets: Apps Script o AppSheet | Vista de pedidos y formulario | PENDIENTE |

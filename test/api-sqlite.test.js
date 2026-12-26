@@ -13,7 +13,7 @@ import {
   obtenerConexionCompartida,
 } from "../apps/api/src/servicios/base-datos.js";
 import { iniciarServidor } from "../apps/api/src/servidor.js";
-import { TABLAS_MODELO_V1_2 } from "../db/esquema.js";
+import { TABLAS_MODELO_V1_2, VERSION_ESQUEMA } from "../db/esquema.js";
 
 function crearDirectorioTemporal() {
   return mkdtempSync(join(tmpdir(), "gg-api-sqlite-"));
@@ -43,7 +43,7 @@ describe("API Express + SQLite — Integración S6.2", () => {
       const gestor = inicializarConexionBaseDatos({ rutaDb });
       try {
         assert.equal(gestor.integridad.ok, true);
-        assert.equal(gestor.versionEsquema, "1.3.0");
+        assert.equal(gestor.versionEsquema, VERSION_ESQUEMA);
 
         const tablas = gestor.db
           .prepare(

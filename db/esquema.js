@@ -1,4 +1,4 @@
-export const VERSION_ESQUEMA = "1.3.0";
+export const VERSION_ESQUEMA = "1.3.1";
 
 export const TABLAS_MODELO_V1_2 = Object.freeze([
   "USUARIOS",
@@ -32,6 +32,11 @@ export const TABLAS_MODELO_V1_3 = Object.freeze([
   "CUENTAS_EXTERNAS_PROMOTOR",
   "MENSAJES_RECIBIDOS",
   "EXTRACCIONES",
+]);
+
+export const TABLAS_MODELO_V1_3_1 = Object.freeze([
+  ...TABLAS_MODELO_V1_3,
+  "SOLICITUDES_IDEMPOTENTES",
 ]);
 
 export const DDL_ESQUEMA_V1_2 = `
@@ -721,4 +726,63 @@ BEGIN
     THEN RAISE(ABORT, 'El pedido debe mantener correspondencia histórica con su extracción, mensaje y promotor.')
   END;
 END;
+`;
+
+export const DDL_ESQUEMA_V1_3_1 = `
+CREATE TABLE IF NOT EXISTS SOLICITUDES_IDEMPOTENTES (
+  solicitud_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  usuario_id INTEGER NOT NULL,
+  ruta TEXT NOT NULL CHECK (length(trim(ruta)) > 0),
+  clave_idempotencia TEXT NOT NULL CHECK (length(trim(clave_idempotencia)) BETWEEN 1 AND 128),
+  huella_sha256 TEXT NOT NULL CHECK (length(huella_sha256) = 64),
+  estado TEXT NOT NULL CHECK (estado IN ('EN_PROCESO', 'COMPLETADA')),
+  generacion INTEGER NOT NULL DEFAULT 1 CHECK (generacion >= 1),
+  propietario_token TEXT NULL,
+  mensaje_id INTEGER NOT NULL,
+  extraccion_id INTEGER NULL,
+  codigo_http INTEGER NULL CHECK (codigo_http IS NULL OR codigo_http IN (200, 201)),
+  concesion_iniciada_en TEXT NULL,
+  bloqueado_hasta TEXT NULL,
+  creada_en TEXT NOT NULL CHECK (length(trim(creada_en)) > 0),
+  actualizada_en TEXT NOT NULL CHECK (length(trim(actualizada_en)) > 0),
+  expira_en TEXT NULL,
+  CHECK (
+    (
+      estado = 'EN_PROCESO'
+      AND expira_en IS NULL
+      AND bloqueado_hasta IS NOT NULL
+      AND length(trim(bloqueado_hasta)) > 0
+      AND concesion_iniciada_en IS NOT NULL
+      AND length(trim(concesion_iniciada_en)) > 0
+      AND propietario_token IS NOT NULL
+      AND length(trim(propietario_token)) > 0
+      AND extraccion_id IS NULL
+      AND codigo_http IS NULL
+    )
+    OR
+    (
+      estado = 'COMPLETADA'
+      AND expira_en IS NOT NULL
+      AND length(trim(expira_en)) > 0
+      AND bloqueado_hasta IS NULL
+      AND propietario_token IS NULL
+      AND extraccion_id IS NOT NULL
+      AND codigo_http IS NOT NULL
+    )
+  ),
+  UNIQUE (usuario_id, ruta, clave_idempotencia),
+  FOREIGN KEY (usuario_id) REFERENCES USUARIOS(usuario_id),
+  FOREIGN KEY (mensaje_id) REFERENCES MENSAJES_RECIBIDOS(mensaje_id),
+  FOREIGN KEY (extraccion_id, mensaje_id) REFERENCES EXTRACCIONES(extraccion_id, mensaje_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_idempotencia_busqueda
+  ON SOLICITUDES_IDEMPOTENTES(usuario_id, ruta, clave_idempotencia);
+CREATE INDEX IF NOT EXISTS idx_idempotencia_expiracion
+  ON SOLICITUDES_IDEMPOTENTES(estado, expira_en);
+
+ALTER TABLE PEDIDOS ADD COLUMN indice_extraccion INTEGER NULL CHECK (indice_extraccion IS NULL OR indice_extraccion >= 0);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pedidos_extraccion_indice
+  ON PEDIDOS(extraccion_id, indice_extraccion)
+  WHERE extraccion_id IS NOT NULL AND indice_extraccion IS NOT NULL;
 `;
