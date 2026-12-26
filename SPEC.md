@@ -4,7 +4,7 @@
 **Contrato del extractor:** v1.1  
 **Proyecto:** Green Gold - Sistema Inteligente de Gestión de Pedidos  
 **Documento relacionado:** `CONTEXT.md` v5.0
-**Estado:** Especificación técnica y comercial actualizada para S6.5 (migraciones `1.3.0` y `1.3.1`, autenticación, idempotencia durable, extracción, creación atómica de pedidos, arranque unificado `dev:demo` y módulos de administración en SPA/API implementados; conectores reales de WhatsApp y Telegram pendientes).
+**Estado:** Especificación técnica y comercial actualizada para S6.5 (migraciones `1.3.0`, `1.3.1` y `1.3.2`, autenticación, idempotencia durable, extracción, creación atómica de pedidos, arranque unificado `dev:demo`, catálogos cerrados de `unidad_inventario` y datos personales de contacto opcionales en `USUARIOS` y `PROMOTORES` implementados; conectores reales de WhatsApp y Telegram pendientes). **PENDIENTE PARA LA FASE FINAL: auditoría y corrección integral del diseño responsive.**
 
 ---
 

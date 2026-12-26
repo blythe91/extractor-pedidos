@@ -2,6 +2,7 @@ import {
   DDL_ESQUEMA_V1_2,
   DDL_ESQUEMA_V1_3,
   DDL_ESQUEMA_V1_3_1,
+  DDL_ESQUEMA_V1_3_2,
   VERSION_ESQUEMA,
 } from "./esquema.js";
 
@@ -18,10 +19,16 @@ const MIGRACIONES = [
     sql: DDL_ESQUEMA_V1_3,
   },
   {
-    version: VERSION_ESQUEMA,
+    version: "1.3.1",
     descripcion:
       "Idempotencia durable (SOLICITUDES_IDEMPOTENTES) y unicidad de posición en PEDIDOS",
     sql: DDL_ESQUEMA_V1_3_1,
+  },
+  {
+    version: VERSION_ESQUEMA,
+    descripcion:
+      "Datos personales de contacto (correo_electronico y telefono_celular) en USUARIOS y PROMOTORES",
+    sql: DDL_ESQUEMA_V1_3_2,
   },
 ];
 

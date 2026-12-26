@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
 import { solicitarApi } from "../api.js";
+import {
+  esCorreoElectronicoValido,
+  esTelefonoCelularValido,
+  normalizarCorreoElectronico,
+  normalizarTelefonoCelular,
+  ROLES_USUARIO_PERMITIDOS,
+  TIPOS_PRODUCTO_PERMITIDOS,
+  UNIDADES_INVENTARIO_PERMITIDAS,
+} from "../../../../src/catalogos.js";
 
 function badgeActivo(activo) {
   return activo === 1 ? "badge badge-ok" : "badge badge-err";
@@ -338,15 +347,17 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
       const q = params.toString();
       const promesas = [solicitarApi(`/api/productos${q ? `?${q}` : ""}`)];
       if (!esPromotor) {
-        promesas.push(solicitarApi("/api/familias"));
+        promesas.push(solicitarApi("/api/familias?activo=1"));
       }
       const [resProd, resFam] = await Promise.all(promesas);
       setProductos(resProd.productos ?? []);
       if (resFam) {
         const fams = resFam.familias ?? [];
         setFamilias(fams);
-        if (fams.length > 0 && !familiaId) {
+        if (fams.length > 0 && !fams.some((f) => String(f.familia_id) === familiaId)) {
           setFamiliaId(String(fams[0].familia_id));
+        } else if (fams.length === 0) {
+          setFamiliaId("");
         }
       }
     } catch (err) {
@@ -399,6 +410,12 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
     }
     if (!nombreComercial.trim() || !unidadInventario.trim()) {
       setError("Nombre comercial y unidad de inventario son obligatorios.");
+      return;
+    }
+    if (!UNIDADES_INVENTARIO_PERMITIDAS.includes(unidadInventario)) {
+      setError(
+        `Unidad de inventario no permitida. Selecciona una de: ${UNIDADES_INVENTARIO_PERMITIDAS.join(", ")}.`
+      );
       return;
     }
 
@@ -535,8 +552,11 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
                 style={{ padding: "0.4rem" }}
               >
                 <option value="">Todos los tipos</option>
-                <option value="PROPIO">PROPIO</option>
-                <option value="ALIADO">ALIADO</option>
+                {TIPOS_PRODUCTO_PERMITIDOS.map((tipo) => (
+                  <option key={tipo} value={tipo}>
+                    {tipo}
+                  </option>
+                ))}
               </select>
             </>
           )}
@@ -628,15 +648,25 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
                   id="prod-fam"
                   value={familiaId}
                   onChange={(e) => setFamiliaId(e.target.value)}
-                  disabled={guardando}
+                  disabled={guardando || familias.length === 0}
                 >
-                  <option value="">-- Selecciona familia --</option>
+                  <option value="">
+                    {familias.length === 0
+                      ? "-- Sin familias activas registradas --"
+                      : "-- Selecciona familia --"}
+                  </option>
                   {familias.map((f) => (
                     <option key={f.familia_id} value={f.familia_id}>
                       {f.codigo_familia} — {f.nombre}
                     </option>
                   ))}
                 </select>
+                {familias.length === 0 && (
+                  <p className="muted" style={{ marginTop: "0.25rem" }}>
+                    No hay familias activas. Crea una familia primero en{" "}
+                    <a href="#nueva-familia-auxiliar">Nueva Familia Auxiliar</a>.
+                  </p>
+                )}
               </div>
               <div className="field">
                 <label htmlFor="prod-tipo">Tipo de producto</label>
@@ -646,8 +676,11 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
                   onChange={(e) => setTipoProducto(e.target.value)}
                   disabled={guardando}
                 >
-                  <option value="PROPIO">PROPIO</option>
-                  <option value="ALIADO">ALIADO</option>
+                  {TIPOS_PRODUCTO_PERMITIDOS.map((tipo) => (
+                    <option key={tipo} value={tipo}>
+                      {tipo}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="field">
@@ -662,13 +695,24 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
               </div>
               <div className="field">
                 <label htmlFor="prod-uni">Unidad de inventario</label>
-                <input
+                <select
                   id="prod-uni"
-                  type="text"
                   value={unidadInventario}
                   onChange={(e) => setUnidadInventario(e.target.value)}
                   disabled={guardando}
-                />
+                >
+                  {!UNIDADES_INVENTARIO_PERMITIDAS.includes(unidadInventario) &&
+                    unidadInventario && (
+                      <option value={unidadInventario} disabled>
+                        {unidadInventario} (histórica — selecciona una unidad autorizada)
+                      </option>
+                    )}
+                  {UNIDADES_INVENTARIO_PERMITIDAS.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="field">
                 <label htmlFor="prod-min">Cantidad mínima (opcional)</label>
@@ -708,7 +752,7 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
             </form>
           </section>
 
-          <section className="card">
+          <section className="card" id="nueva-familia-auxiliar">
             <h4>Nueva Familia Auxiliar</h4>
             <form onSubmit={crearFamiliaRapida} className="row-actions">
               <input
@@ -747,6 +791,8 @@ export function PromotoresVista({ usuario, onSesionExpirada }) {
   const [editandoId, setEditandoId] = useState(null);
   const [codigo, setCodigo] = useState("");
   const [nombre, setNombre] = useState("");
+  const [correoElectronico, setCorreoElectronico] = useState("");
+  const [telefonoCelular, setTelefonoCelular] = useState("");
 
   async function cargar() {
     setCargando(true);
@@ -773,6 +819,8 @@ export function PromotoresVista({ usuario, onSesionExpirada }) {
     setEditandoId(null);
     setCodigo("");
     setNombre("");
+    setCorreoElectronico("");
+    setTelefonoCelular("");
   }
 
   async function guardar(e) {
@@ -788,13 +836,30 @@ export function PromotoresVista({ usuario, onSesionExpirada }) {
       setError("El nombre del promotor es obligatorio.");
       return;
     }
+    if (!esCorreoElectronicoValido(correoElectronico)) {
+      setError("El correo electrónico no tiene un formato válido.");
+      return;
+    }
+    if (!esTelefonoCelularValido(telefonoCelular)) {
+      setError(
+        "El teléfono celular debe contener entre 7 y 15 dígitos (opcionalmente precedido por +)."
+      );
+      return;
+    }
+
+    const correoNormalizado = normalizarCorreoElectronico(correoElectronico);
+    const telefonoNormalizado = normalizarTelefonoCelular(telefonoCelular);
 
     setGuardando(true);
     try {
       if (editandoId) {
         await solicitarApi(`/api/promotores/${editandoId}`, {
           method: "PATCH",
-          body: { nombre: nombre.trim() },
+          body: {
+            nombre: nombre.trim(),
+            correo_electronico: correoNormalizado,
+            telefono_celular: telefonoNormalizado,
+          },
         });
         setAviso("Promotor actualizado correctamente.");
       } else {
@@ -803,6 +868,8 @@ export function PromotoresVista({ usuario, onSesionExpirada }) {
           body: {
             codigo_promotor: codigo.trim(),
             nombre: nombre.trim(),
+            correo_electronico: correoNormalizado,
+            telefono_celular: telefonoNormalizado,
           },
         });
         setAviso("Promotor registrado correctamente.");
@@ -869,6 +936,7 @@ export function PromotoresVista({ usuario, onSesionExpirada }) {
               <tr>
                 <th>Código</th>
                 <th>Nombre</th>
+                {esAdmin && <th>Contacto</th>}
                 <th>Estado</th>
                 {esAdmin && <th></th>}
               </tr>
@@ -880,6 +948,13 @@ export function PromotoresVista({ usuario, onSesionExpirada }) {
                     <code>{p.codigo_promotor}</code>
                   </td>
                   <td>{p.nombre}</td>
+                  {esAdmin && (
+                    <td className="muted">
+                      {p.correo_electronico ?? "Sin correo"}
+                      <br />
+                      {p.telefono_celular ?? "Sin celular"}
+                    </td>
+                  )}
                   <td>
                     <span className={badgeActivo(p.activo)}>
                       {p.activo === 1 ? "Activo" : "Inactivo"}
@@ -894,6 +969,8 @@ export function PromotoresVista({ usuario, onSesionExpirada }) {
                           setEditandoId(p.promotor_id);
                           setCodigo(p.codigo_promotor);
                           setNombre(p.nombre);
+                          setCorreoElectronico(p.correo_electronico ?? "");
+                          setTelefonoCelular(p.telefono_celular ?? "");
                           setError("");
                           setAviso("");
                         }}
@@ -943,6 +1020,28 @@ export function PromotoresVista({ usuario, onSesionExpirada }) {
                 disabled={guardando}
               />
             </div>
+            <div className="field">
+              <label htmlFor="prm-correo">Correo electrónico personal (opcional)</label>
+              <input
+                id="prm-correo"
+                type="email"
+                value={correoElectronico}
+                onChange={(e) => setCorreoElectronico(e.target.value)}
+                disabled={guardando}
+                placeholder="promotor@ejemplo.com"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="prm-tel">Teléfono celular personal (opcional)</label>
+              <input
+                id="prm-tel"
+                type="tel"
+                value={telefonoCelular}
+                onChange={(e) => setTelefonoCelular(e.target.value)}
+                disabled={guardando}
+                placeholder="Ej.: +58 414 1234567"
+              />
+            </div>
             <div className="row-actions">
               <button className="btn" type="submit" disabled={guardando}>
                 {guardando
@@ -979,6 +1078,8 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
   const [password, setPassword] = useState("");
   const [rol, setRol] = useState("OPERADOR_OPERACIONES");
   const [promotorId, setPromotorId] = useState("");
+  const [correoElectronico, setCorreoElectronico] = useState("");
+  const [telefonoCelular, setTelefonoCelular] = useState("");
   const [passwordCambioId, setPasswordCambioId] = useState(null);
   const [nuevaPassword, setNuevaPassword] = useState("");
 
@@ -1014,6 +1115,8 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
     setPassword("");
     setRol("OPERADOR_OPERACIONES");
     setPromotorId("");
+    setCorreoElectronico("");
+    setTelefonoCelular("");
   }
 
   async function guardarUsuario(e) {
@@ -1029,6 +1132,19 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
       setError("Un usuario con rol PROMOTOR debe asociarse a un promotor.");
       return;
     }
+    if (!esCorreoElectronicoValido(correoElectronico)) {
+      setError("El correo electrónico no tiene un formato válido.");
+      return;
+    }
+    if (!esTelefonoCelularValido(telefonoCelular)) {
+      setError(
+        "El teléfono celular debe contener entre 7 y 15 dígitos (opcionalmente precedido por +)."
+      );
+      return;
+    }
+
+    const correoNormalizado = normalizarCorreoElectronico(correoElectronico);
+    const telefonoNormalizado = normalizarTelefonoCelular(telefonoCelular);
 
     setGuardando(true);
     try {
@@ -1039,6 +1155,8 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
             nombre: nombre.trim(),
             rol,
             promotor_id: rol === "PROMOTOR" ? Number(promotorId) : null,
+            correo_electronico: correoNormalizado,
+            telefono_celular: telefonoNormalizado,
           },
         });
         setAviso("Usuario actualizado correctamente.");
@@ -1056,6 +1174,8 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
             password,
             rol,
             promotor_id: rol === "PROMOTOR" ? Number(promotorId) : null,
+            correo_electronico: correoNormalizado,
+            telefono_celular: telefonoNormalizado,
           },
         });
         setAviso("Usuario creado correctamente.");
@@ -1155,9 +1275,11 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
             style={{ padding: "0.4rem" }}
           >
             <option value="">Todos los roles</option>
-            <option value="ADMINISTRADOR">ADMINISTRADOR</option>
-            <option value="OPERADOR_OPERACIONES">OPERADOR_OPERACIONES</option>
-            <option value="PROMOTOR">PROMOTOR</option>
+            {ROLES_USUARIO_PERMITIDOS.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -1181,6 +1303,12 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
                   <td>
                     <strong>{u.username}</strong>
                     <div className="muted">{u.nombre}</div>
+                    {(u.correo_electronico || u.telefono_celular) && (
+                      <div className="muted">
+                        {u.correo_electronico ?? "Sin correo"} ·{" "}
+                        {u.telefono_celular ?? "Sin celular"}
+                      </div>
+                    )}
                   </td>
                   <td>
                     {u.rol}
@@ -1203,6 +1331,8 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
                         setUsername(u.username);
                         setRol(u.rol);
                         setPromotorId(u.promotor_id ? String(u.promotor_id) : "");
+                        setCorreoElectronico(u.correo_electronico ?? "");
+                        setTelefonoCelular(u.telefono_celular ?? "");
                         setError("");
                         setAviso("");
                       }}
@@ -1280,6 +1410,28 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
               </>
             )}
             <div className="field">
+              <label htmlFor="usr-correo">Correo electrónico personal (opcional)</label>
+              <input
+                id="usr-correo"
+                type="email"
+                value={correoElectronico}
+                onChange={(e) => setCorreoElectronico(e.target.value)}
+                disabled={guardando}
+                placeholder="usuario@ejemplo.com"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="usr-tel">Teléfono celular personal (opcional)</label>
+              <input
+                id="usr-tel"
+                type="tel"
+                value={telefonoCelular}
+                onChange={(e) => setTelefonoCelular(e.target.value)}
+                disabled={guardando}
+                placeholder="Ej.: +58 414 1234567"
+              />
+            </div>
+            <div className="field">
               <label htmlFor="usr-rol">Rol</label>
               <select
                 id="usr-rol"
@@ -1287,9 +1439,11 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
                 onChange={(e) => setRol(e.target.value)}
                 disabled={guardando}
               >
-                <option value="ADMINISTRADOR">ADMINISTRADOR</option>
-                <option value="OPERADOR_OPERACIONES">OPERADOR_OPERACIONES</option>
-                <option value="PROMOTOR">PROMOTOR</option>
+                {ROLES_USUARIO_PERMITIDOS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
               </select>
             </div>
             {rol === "PROMOTOR" && (

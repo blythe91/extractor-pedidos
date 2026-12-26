@@ -4,7 +4,7 @@
 >
 > Leer completo antes de proponer cambios. Las secciones están marcadas como **[IMPLEMENTADO]**, **[PROPUESTO]** o **[PENDIENTE DE DECISIÓN]**. No tratar lo propuesto como existente.
 >
-> **Estado general:** S1–S5 en `main`; S6.1–S6.4 integradas; **S6.5 implementada en rama `S6.4`** (arranque unificado `npm run dev:demo` sobre `data/visualizacion-s64.sqlite` y módulos de administración en SPA y API para Usuarios, Promotores, Clientes, Familias y Productos). Conectores reales de WhatsApp y Telegram siguen diferidos.
+> **Estado general:** S1–S5 en `main`; S6.1–S6.4 integradas; **S6.5 implementada en rama `S6.5`** (arranque unificado `npm run dev:demo` sobre `data/visualizacion-s64.sqlite`, módulos de administración en SPA y API, migración `1.3.2` con `correo_electronico` y `telefono_celular` en `USUARIOS` y `PROMOTORES`, y controles cerrados para `unidad_inventario` y familias activas en `PRODUCTOS`). Conectores reales de WhatsApp y Telegram siguen diferidos. **PENDIENTE PARA LA FASE FINAL: auditoría y corrección integral del diseño responsive.**
 
 ---
 

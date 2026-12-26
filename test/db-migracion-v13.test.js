@@ -53,7 +53,7 @@ describe("Migración SQLite 1.3.0 e integridad de identidad/extracciones", () =>
     try {
       const res1 = inicializarBaseDatos(ctx.db);
       assert.equal(res1.versionActual, VERSION_ESQUEMA);
-      assert.deepEqual(res1.migracionesAplicadas, ["1.3.0", "1.3.1"]);
+      assert.deepEqual(res1.migracionesAplicadas, ["1.3.0", "1.3.1", "1.3.2"]);
 
       // Idempotencia
       const res2 = inicializarBaseDatos(ctx.db);

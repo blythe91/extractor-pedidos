@@ -37,6 +37,8 @@ const CAMPOS_ACTUALIZABLES = new Set([
   "username",
   "password_hash",
   "promotor_id",
+  "correo_electronico",
+  "telefono_celular",
   "actualizado_en",
 ]);
 
@@ -47,6 +49,8 @@ const COLUMNAS_SEGURAS = `
   u.activo,
   u.username,
   u.promotor_id,
+  u.correo_electronico,
+  u.telefono_celular,
   u.actualizado_en,
   p.codigo_promotor AS promotor_codigo
 `;
@@ -93,13 +97,16 @@ export function crearRepositorioUsuarios(db) {
     username = null,
     password_hash = null,
     promotor_id = null,
+    correo_electronico = null,
+    telefono_celular = null,
     actualizado_en = null,
   }) {
     const res = db
       .prepare(
         `INSERT INTO USUARIOS (
-          nombre, rol, activo, username, password_hash, promotor_id, actualizado_en
-        ) VALUES (?, ?, ?, ?, ?, ?, ?);`
+          nombre, rol, activo, username, password_hash, promotor_id,
+          correo_electronico, telefono_celular, actualizado_en
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`
       )
       .run(
         nombre,
@@ -108,6 +115,8 @@ export function crearRepositorioUsuarios(db) {
         username ?? null,
         password_hash ?? null,
         promotor_id ?? null,
+        correo_electronico ?? null,
+        telefono_celular ?? null,
         actualizado_en ?? null
       );
 

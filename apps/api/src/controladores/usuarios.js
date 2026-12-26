@@ -3,8 +3,34 @@ import { crearRepositorioHistorial } from "../../../../db/repositorios/historial
 import { crearRepositorioPromotores } from "../../../../db/repositorios/promotores.js";
 import { crearRepositorioUsuarios } from "../../../../db/repositorios/usuarios.js";
 import { ejecutarTransaccion } from "../../../../db/transacciones.js";
+import {
+  esCorreoElectronicoValido,
+  esTelefonoCelularValido,
+  normalizarCorreoElectronico,
+  normalizarTelefonoCelular,
+  ROLES_USUARIO_PERMITIDOS,
+} from "../../../../src/catalogos.js";
 
-const ROLES_VALIDOS = ["ADMINISTRADOR", "OPERADOR_OPERACIONES", "PROMOTOR"];
+const ROLES_VALIDOS = ROLES_USUARIO_PERMITIDOS;
+
+const esquemaCorreoOpcional = z
+  .string()
+  .nullable()
+  .optional()
+  .refine((v) => v === undefined || esCorreoElectronicoValido(v), {
+    message: "El correo electrónico no tiene un formato válido.",
+  })
+  .transform((v) => (v === undefined ? undefined : normalizarCorreoElectronico(v)));
+
+const esquemaTelefonoOpcional = z
+  .string()
+  .nullable()
+  .optional()
+  .refine((v) => v === undefined || esTelefonoCelularValido(v), {
+    message:
+      "El teléfono celular debe contener entre 7 y 15 dígitos (opcionalmente precedido por +).",
+  })
+  .transform((v) => (v === undefined ? undefined : normalizarTelefonoCelular(v)));
 
 const esquemaCrearUsuario = z
   .object({
@@ -13,6 +39,8 @@ const esquemaCrearUsuario = z
     password: z.string().min(8).max(256),
     rol: z.enum(ROLES_VALIDOS),
     promotor_id: z.number().int().positive().nullable().optional(),
+    correo_electronico: esquemaCorreoOpcional,
+    telefono_celular: esquemaTelefonoOpcional,
     activo: z.union([z.literal(0), z.literal(1)]).optional(),
   })
   .strict();
@@ -23,6 +51,8 @@ const esquemaActualizarUsuario = z
     rol: z.enum(ROLES_VALIDOS).optional(),
     activo: z.union([z.literal(0), z.literal(1)]).optional(),
     promotor_id: z.number().int().positive().nullable().optional(),
+    correo_electronico: esquemaCorreoOpcional,
+    telefono_celular: esquemaTelefonoOpcional,
   })
   .strict();
 
@@ -115,7 +145,9 @@ export function crearControladorUsuarios(
           username: datos.username,
           password_hash: passwordHash,
           rol: datos.rol,
-          promotor_id: datos.promotor_id ?? null,
+          promotor_id: datos.rol === "PROMOTOR" ? (datos.promotor_id ?? null) : null,
+          correo_electronico: datos.correo_electronico ?? null,
+          telefono_celular: datos.telefono_celular ?? null,
           activo: datos.activo ?? 1,
           actualizado_en: ahoraIso,
         });
@@ -149,13 +181,50 @@ export function crearControladorUsuarios(
     const parsed = esquemaActualizarUsuario.safeParse(req.body);
     if (!parsed.success || Object.keys(parsed.data).length === 0) {
       return next(
-        errorHttp(400, "VALIDACION_FALLIDA", "Datos de actualización inválidos.")
+        errorHttp(
+          400,
+          "VALIDACION_FALLIDA",
+          parsed.error?.issues?.map((i) => i.message).join("; ") ||
+            "Datos de actualización inválidos."
+        )
       );
+    }
+
+    const anterior = repoUsuarios.buscarPorId(usuarioId);
+    if (!anterior) {
+      return next(errorHttp(404, "NO_ENCONTRADO", "Usuario no encontrado."));
+    }
+
+    const cambios = { ...parsed.data };
+    const rolFinal = cambios.rol ?? anterior.rol;
+    const promotorFinal =
+      cambios.promotor_id !== undefined
+        ? cambios.promotor_id
+        : anterior.promotor_id;
+
+    if (rolFinal === "PROMOTOR") {
+      if (!promotorFinal) {
+        return next(
+          errorHttp(
+            400,
+            "PROMOTOR_REQUERIDO",
+            "Un usuario con rol PROMOTOR debe asociarse a un promotor."
+          )
+        );
+      }
+      const promotor = repoPromotores.buscarPorId(promotorFinal);
+      if (!promotor) {
+        return next(
+          errorHttp(400, "PROMOTOR_INVALIDO", "El promotor indicado no existe.")
+        );
+      }
+    } else {
+      cambios.promotor_id = null;
     }
 
     const actualizado = servicioAutenticacion.actualizarUsuarioConRevocacion({
       usuarioId,
-      cambios: parsed.data,
+      cambios,
       actorUsuarioId: req.usuario.usuario_id,
     });
 

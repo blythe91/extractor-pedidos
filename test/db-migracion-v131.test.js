@@ -40,7 +40,7 @@ describe("Migración SQLite 1.3.1 — Idempotencia durable y unicidad de pedidos
 
       const res1 = inicializarBaseDatos(db);
       assert.equal(res1.versionActual, VERSION_ESQUEMA);
-      assert.deepEqual(res1.migracionesAplicadas, ["1.3.0", "1.3.1"]);
+      assert.deepEqual(res1.migracionesAplicadas, ["1.3.0", "1.3.1", "1.3.2"]);
 
       const res2 = inicializarBaseDatos(db);
       assert.deepEqual(res2.migracionesAplicadas, []);

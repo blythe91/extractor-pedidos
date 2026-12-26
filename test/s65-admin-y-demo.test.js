@@ -10,6 +10,7 @@ import { cargarConfiguracionApi } from "../apps/api/src/configuracion/index.js";
 import { crearPrimerAdministrador } from "../apps/api/src/scripts/crear-admin.js";
 import { inicializarConexionBaseDatos } from "../apps/api/src/servicios/base-datos.js";
 import { crearServicioCredenciales } from "../apps/api/src/servicios/credenciales.js";
+import { crearRepositorioFamilias } from "../db/repositorios/familias.js";
 import { crearRepositorioPromotores } from "../db/repositorios/promotores.js";
 import { crearRepositorioUsuarios } from "../db/repositorios/usuarios.js";
 import {
@@ -338,11 +339,139 @@ describe("S6.5 — Arranque unificado dev:demo y CRUD de administración", () =>
             username: "nuevo_op",
             password: "ClaveInicial123!",
             rol: "OPERADOR_OPERACIONES",
+            correo_electronico: "  Nuevo.Op@Ejemplo.COM ",
+            telefono_celular: " +58 (414) 123-4567 ",
           }),
         });
         assert.equal(usrResp.status, 201);
         const { usuario: nuevoUsr } = await usrResp.json();
         assert.equal(nuevoUsr.password_hash, undefined);
+        assert.equal(nuevoUsr.correo_electronico, "nuevo.op@ejemplo.com");
+        assert.equal(nuevoUsr.telefono_celular, "+584141234567");
+
+        // Editar solo nombre de usuario debe conservar correo y teléfono existentes
+        const usrEdit = await fetch(`${baseUrl}/api/usuarios/${nuevoUsr.usuario_id}`, {
+          method: "PATCH",
+          headers: { cookie: lAdmin.cookie, "content-type": "application/json" },
+          body: JSON.stringify({ nombre: "Nuevo Op Editado" }),
+        });
+        assert.equal(usrEdit.status, 200);
+        const usrEditJson = await usrEdit.json();
+        assert.equal(usrEditJson.usuario.correo_electronico, "nuevo.op@ejemplo.com");
+        assert.equal(usrEditJson.usuario.telefono_celular, "+584141234567");
+
+        // Rechazar correo y teléfono inválidos en usuarios y promotores
+        const usrBadEmail = await fetch(`${baseUrl}/api/usuarios`, {
+          method: "POST",
+          headers: { cookie: lAdmin.cookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            nombre: "Malo",
+            username: "usr_malo",
+            password: "ClaveInicial123!",
+            rol: "OPERADOR_OPERACIONES",
+            correo_electronico: "correo-invalido",
+          }),
+        });
+        assert.equal(usrBadEmail.status, 400);
+
+        const prmContacto = await fetch(`${baseUrl}/api/promotores`, {
+          method: "POST",
+          headers: { cookie: lAdmin.cookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            codigo_promotor: "PRM-010",
+            nombre: "Prom Contacto",
+            correo_electronico: " Prom10@Ejemplo.COM ",
+            telefono_celular: "0414-765-4321",
+          }),
+        });
+        assert.equal(prmContacto.status, 201);
+        const prmContactoJson = await prmContacto.json();
+        assert.equal(prmContactoJson.promotor.correo_electronico, "prom10@ejemplo.com");
+        assert.equal(prmContactoJson.promotor.telefono_celular, "04147654321");
+
+        // OPERADOR no debe recibir correo ni teléfono personal en GET /api/promotores
+        const prmOpList = await fetch(`${baseUrl}/api/promotores`, {
+          headers: { cookie: lOp.cookie },
+        });
+        const prmOpJson = await prmOpList.json();
+        assert.equal(prmOpJson.promotores[0].correo_electronico, undefined);
+        assert.equal(prmOpJson.promotores[0].telefono_celular, undefined);
+
+        // Productos: rechazar unidad_inventario fuera de catálogo y familia inactiva
+        const prodBadUnit = await fetch(`${baseUrl}/api/productos`, {
+          method: "POST",
+          headers: { cookie: lAdmin.cookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            sku: "GG-BAD-UNIT",
+            familia_id: familia.familia_id,
+            tipo_producto: "PROPIO",
+            nombre_comercial: "Prod Unidad Mala",
+            unidad_inventario: "toneladas",
+          }),
+        });
+        assert.equal(prodBadUnit.status, 400);
+
+        const famInactiva = crearRepositorioFamilias(gestor.db).crear({
+          codigo_familia: "FAM-INA",
+          nombre: "Inactiva",
+          activo: 0,
+        });
+        const prodFamIna = await fetch(`${baseUrl}/api/productos`, {
+          method: "POST",
+          headers: { cookie: lAdmin.cookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            sku: "GG-FAM-INA",
+            familia_id: famInactiva.familia_id,
+            tipo_producto: "PROPIO",
+            nombre_comercial: "Prod Fam Inactiva",
+            unidad_inventario: "kilogramos",
+          }),
+        });
+        assert.equal(prodFamIna.status, 400);
+        assert.equal((await prodFamIna.json()).error.codigo, "FAMILIA_INVALIDA");
+
+        // Limpiar correo y teléfono con null explícito en usuario
+        const usrNullContacto = await fetch(
+          `${baseUrl}/api/usuarios/${nuevoUsr.usuario_id}`,
+          {
+            method: "PATCH",
+            headers: { cookie: lAdmin.cookie, "content-type": "application/json" },
+            body: JSON.stringify({
+              correo_electronico: null,
+              telefono_celular: null,
+            }),
+          }
+        );
+        assert.equal(usrNullContacto.status, 200);
+        const usrNullJson = await usrNullContacto.json();
+        assert.equal(usrNullJson.usuario.correo_electronico, null);
+        assert.equal(usrNullJson.usuario.telefono_celular, null);
+
+        // Cambiar rol a PROMOTOR sin promotor_id debe devolver 400 PROMOTOR_REQUERIDO
+        const usrRolSinProm = await fetch(
+          `${baseUrl}/api/usuarios/${nuevoUsr.usuario_id}`,
+          {
+            method: "PATCH",
+            headers: { cookie: lAdmin.cookie, "content-type": "application/json" },
+            body: JSON.stringify({ rol: "PROMOTOR" }),
+          }
+        );
+        assert.equal(usrRolSinProm.status, 400);
+        assert.equal((await usrRolSinProm.json()).error.codigo, "PROMOTOR_REQUERIDO");
+
+        // Rechazar propiedades desconocidas (.strict())
+        const usrExtraKey = await fetch(`${baseUrl}/api/usuarios`, {
+          method: "POST",
+          headers: { cookie: lAdmin.cookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            nombre: "Extra",
+            username: "extra_usr",
+            password: "ClaveInicial123!",
+            rol: "OPERADOR_OPERACIONES",
+            campo_desconocido: "x",
+          }),
+        });
+        assert.equal(usrExtraKey.status, 400);
       });
     } finally {
       gestor.cerrar();

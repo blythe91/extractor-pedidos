@@ -30,7 +30,12 @@ function construirActualizacion(cambios, camposPermitidos) {
   return { asignaciones, valores };
 }
 
-const CAMPOS_ACTUALIZABLES = new Set(["nombre", "activo"]);
+const CAMPOS_ACTUALIZABLES = new Set([
+  "nombre",
+  "activo",
+  "correo_electronico",
+  "telefono_celular",
+]);
 
 /**
  * Repositorio de acceso a datos para la tabla PROMOTORES.
@@ -57,15 +62,25 @@ export function crearRepositorioPromotores(db) {
   function crear({
     codigo_promotor,
     nombre,
+    correo_electronico = null,
+    telefono_celular = null,
     activo = 1,
     creado_en = new Date().toISOString(),
   }) {
     const res = db
       .prepare(
-        `INSERT INTO PROMOTORES (codigo_promotor, nombre, activo, creado_en)
-         VALUES (?, ?, ?, ?);`
+        `INSERT INTO PROMOTORES (
+          codigo_promotor, nombre, correo_electronico, telefono_celular, activo, creado_en
+        ) VALUES (?, ?, ?, ?, ?, ?);`
       )
-      .run(codigo_promotor, nombre, activo, creado_en);
+      .run(
+        codigo_promotor,
+        nombre,
+        correo_electronico ?? null,
+        telefono_celular ?? null,
+        activo,
+        creado_en
+      );
 
     return buscarPorId(Number(res.lastInsertRowid));
   }

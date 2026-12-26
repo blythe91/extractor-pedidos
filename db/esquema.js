@@ -1,4 +1,4 @@
-export const VERSION_ESQUEMA = "1.3.1";
+export const VERSION_ESQUEMA = "1.3.2";
 
 export const TABLAS_MODELO_V1_2 = Object.freeze([
   "USUARIOS",
@@ -785,4 +785,12 @@ ALTER TABLE PEDIDOS ADD COLUMN indice_extraccion INTEGER NULL CHECK (indice_extr
 CREATE UNIQUE INDEX IF NOT EXISTS idx_pedidos_extraccion_indice
   ON PEDIDOS(extraccion_id, indice_extraccion)
   WHERE extraccion_id IS NOT NULL AND indice_extraccion IS NOT NULL;
+`;
+
+export const DDL_ESQUEMA_V1_3_2 = `
+ALTER TABLE USUARIOS ADD COLUMN correo_electronico TEXT NULL;
+ALTER TABLE USUARIOS ADD COLUMN telefono_celular TEXT NULL;
+
+ALTER TABLE PROMOTORES ADD COLUMN correo_electronico TEXT NULL;
+ALTER TABLE PROMOTORES ADD COLUMN telefono_celular TEXT NULL;
 `;

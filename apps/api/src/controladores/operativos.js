@@ -7,6 +7,14 @@ import { crearRepositorioPedidos } from "../../../../db/repositorios/pedidos.js"
 import { crearRepositorioProductos } from "../../../../db/repositorios/productos.js";
 import { crearRepositorioPromotores } from "../../../../db/repositorios/promotores.js";
 import { ejecutarTransaccion } from "../../../../db/transacciones.js";
+import {
+  esCorreoElectronicoValido,
+  esTelefonoCelularValido,
+  normalizarCorreoElectronico,
+  normalizarTelefonoCelular,
+  TIPOS_PRODUCTO_PERMITIDOS,
+  UNIDADES_INVENTARIO_PERMITIDAS,
+} from "../../../../src/catalogos.js";
 
 function errorHttp(statusCode, codigo, mensaje) {
   const error = new Error(mensaje);
@@ -38,6 +46,35 @@ function proyectarProductoParaPromotor(producto) {
   };
 }
 
+const esquemaCorreoOpcional = z
+  .string()
+  .nullable()
+  .optional()
+  .refine((v) => v === undefined || esCorreoElectronicoValido(v), {
+    message: "El correo electrónico no tiene un formato válido.",
+  })
+  .transform((v) => (v === undefined ? undefined : normalizarCorreoElectronico(v)));
+
+const esquemaTelefonoOpcional = z
+  .string()
+  .nullable()
+  .optional()
+  .refine((v) => v === undefined || esTelefonoCelularValido(v), {
+    message:
+      "El teléfono celular debe contener entre 7 y 15 dígitos (opcionalmente precedido por +).",
+  })
+  .transform((v) => (v === undefined ? undefined : normalizarTelefonoCelular(v)));
+
+function proyectarPromotorSinContacto(promotor) {
+  return {
+    promotor_id: promotor.promotor_id,
+    codigo_promotor: promotor.codigo_promotor,
+    nombre: promotor.nombre,
+    activo: promotor.activo,
+    creado_en: promotor.creado_en,
+  };
+}
+
 const esquemaCrearPromotor = z
   .object({
     codigo_promotor: z
@@ -45,6 +82,8 @@ const esquemaCrearPromotor = z
       .trim()
       .regex(/^PRM-\d{3,}$/, "El código debe cumplir el formato PRM-XXX."),
     nombre: z.string().trim().min(1).max(120),
+    correo_electronico: esquemaCorreoOpcional,
+    telefono_celular: esquemaTelefonoOpcional,
     activo: z.union([z.literal(0), z.literal(1)]).optional(),
   })
   .strict();
@@ -52,6 +91,8 @@ const esquemaCrearPromotor = z
 const esquemaActualizarPromotor = z
   .object({
     nombre: z.string().trim().min(1).max(120).optional(),
+    correo_electronico: esquemaCorreoOpcional,
+    telefono_celular: esquemaTelefonoOpcional,
     activo: z.union([z.literal(0), z.literal(1)]).optional(),
   })
   .strict();
@@ -90,10 +131,10 @@ const esquemaCrearProducto = z
   .object({
     sku: z.string().trim().min(1).max(60),
     familia_id: z.number().int().positive(),
-    tipo_producto: z.enum(["PROPIO", "ALIADO"]),
+    tipo_producto: z.enum(TIPOS_PRODUCTO_PERMITIDOS),
     nombre_comercial: z.string().trim().min(1).max(150),
     descripcion: z.string().trim().max(500).nullable().optional(),
-    unidad_inventario: z.string().trim().min(1).max(60),
+    unidad_inventario: z.enum(UNIDADES_INVENTARIO_PERMITIDAS),
     cantidad_minima: z.number().positive().nullable().optional(),
     activo: z.union([z.literal(0), z.literal(1)]).optional(),
   })
@@ -102,10 +143,10 @@ const esquemaCrearProducto = z
 const esquemaActualizarProducto = z
   .object({
     familia_id: z.number().int().positive().optional(),
-    tipo_producto: z.enum(["PROPIO", "ALIADO"]).optional(),
+    tipo_producto: z.enum(TIPOS_PRODUCTO_PERMITIDOS).optional(),
     nombre_comercial: z.string().trim().min(1).max(150).optional(),
     descripcion: z.string().trim().max(500).nullable().optional(),
-    unidad_inventario: z.string().trim().min(1).max(60).optional(),
+    unidad_inventario: z.enum(UNIDADES_INVENTARIO_PERMITIDAS).optional(),
     cantidad_minima: z.number().positive().nullable().optional(),
     activo: z.union([z.literal(0), z.literal(1)]).optional(),
   })
@@ -234,7 +275,12 @@ export function crearControladoresOperativos(
     const parsed = esquemaActualizarCliente.safeParse(req.body);
     if (!parsed.success || Object.keys(parsed.data).length === 0) {
       return next(
-        errorHttp(400, "VALIDACION_FALLIDA", "Datos de actualización inválidos.")
+        errorHttp(
+          400,
+          "VALIDACION_FALLIDA",
+          parsed.error?.issues?.map((i) => i.message).join("; ") ||
+            "Datos de actualización inválidos."
+        )
       );
     }
 
@@ -364,9 +410,13 @@ export function crearControladoresOperativos(
     }
 
     const familia = repoFamilias.buscarPorId(parsed.data.familia_id);
-    if (!familia) {
+    if (!familia || familia.activo !== 1) {
       return next(
-        errorHttp(400, "FAMILIA_INVALIDA", "La familia de producto indicada no existe.")
+        errorHttp(
+          400,
+          "FAMILIA_INVALIDA",
+          "La familia de producto indicada no existe o está inactiva."
+        )
       );
     }
 
@@ -406,7 +456,12 @@ export function crearControladoresOperativos(
     const parsed = esquemaActualizarProducto.safeParse(req.body);
     if (!parsed.success || Object.keys(parsed.data).length === 0) {
       return next(
-        errorHttp(400, "VALIDACION_FALLIDA", "Datos de actualización inválidos.")
+        errorHttp(
+          400,
+          "VALIDACION_FALLIDA",
+          parsed.error?.issues?.map((i) => i.message).join("; ") ||
+            "Datos de actualización inválidos."
+        )
       );
     }
 
@@ -417,9 +472,13 @@ export function crearControladoresOperativos(
 
     if (parsed.data.familia_id !== undefined) {
       const familia = repoFamilias.buscarPorId(parsed.data.familia_id);
-      if (!familia) {
+      if (!familia || familia.activo !== 1) {
         return next(
-          errorHttp(400, "FAMILIA_INVALIDA", "La familia de producto indicada no existe.")
+          errorHttp(
+            400,
+            "FAMILIA_INVALIDA",
+            "La familia de producto indicada no existe o está inactiva."
+          )
         );
       }
     }
@@ -535,7 +594,7 @@ export function crearControladoresOperativos(
       const propio = repoPromotores.buscarPorId(req.usuario.promotor_id);
       return res.status(200).json({
         ok: true,
-        promotores: propio ? [propio] : [],
+        promotores: propio ? [proyectarPromotorSinContacto(propio)] : [],
       });
     }
 
@@ -550,7 +609,11 @@ export function crearControladoresOperativos(
       busqueda:
         typeof req.query.busqueda === "string" ? req.query.busqueda : undefined,
     });
-    return res.status(200).json({ ok: true, promotores });
+    const esAdmin = req.usuario.rol === "ADMINISTRADOR";
+    return res.status(200).json({
+      ok: true,
+      promotores: esAdmin ? promotores : promotores.map(proyectarPromotorSinContacto),
+    });
   }
 
   function crearPromotor(req, res, next) {
@@ -601,7 +664,12 @@ export function crearControladoresOperativos(
     const parsed = esquemaActualizarPromotor.safeParse(req.body);
     if (!parsed.success || Object.keys(parsed.data).length === 0) {
       return next(
-        errorHttp(400, "VALIDACION_FALLIDA", "Datos de actualización inválidos.")
+        errorHttp(
+          400,
+          "VALIDACION_FALLIDA",
+          parsed.error?.issues?.map((i) => i.message).join("; ") ||
+            "Datos de actualización inválidos."
+        )
       );
     }
 
