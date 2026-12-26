@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { solicitarApi } from "../api.js";
 import {
   esCorreoElectronicoValido,
@@ -9,9 +9,28 @@ import {
   TIPOS_PRODUCTO_PERMITIDOS,
   UNIDADES_INVENTARIO_PERMITIDAS,
 } from "../../../../src/catalogos.js";
+import {
+  BadgeEstado,
+  EstadoLista,
+  ModalBase,
+  ModalConfirmacion,
+  ModalDetalle,
+  Paginacion,
+} from "./UiComunes.jsx";
 
-function badgeActivo(activo) {
-  return activo === 1 ? "badge badge-ok" : "badge badge-err";
+const TAMANO_PAGINA = 10;
+
+function paginarLocal(items, pagina) {
+  const total = items.length;
+  const totalPaginas = Math.max(1, Math.ceil(total / TAMANO_PAGINA));
+  const paginaSegura = Math.min(Math.max(1, pagina), totalPaginas);
+  const inicio = (paginaSegura - 1) * TAMANO_PAGINA;
+  return {
+    items: items.slice(inicio, inicio + TAMANO_PAGINA),
+    pagina: paginaSegura,
+    totalPaginas,
+    total,
+  };
 }
 
 export function ClientesVista({ usuario, onSesionExpirada }) {
@@ -20,20 +39,29 @@ export function ClientesVista({ usuario, onSesionExpirada }) {
   const [clientes, setClientes] = useState([]);
   const [busqueda, setBusqueda] = useState("");
   const [activoFiltro, setActivoFiltro] = useState("");
+  const [pagina, setPagina] = useState(1);
   const [cargando, setCargando] = useState(false);
   const [guardando, setGuardando] = useState(false);
-  const [error, setError] = useState("");
-  const [aviso, setAviso] = useState("");
+  const [errorLista, setErrorLista] = useState("");
+  const [avisoGlobal, setAvisoGlobal] = useState("");
+
+  // Modales
+  const [modalFormAbierto, setModalFormAbierto] = useState(false);
   const [editandoId, setEditandoId] = useState(null);
+  const [errorForm, setErrorForm] = useState("");
   const [codigo, setCodigo] = useState("");
   const [nombre, setNombre] = useState("");
   const [telefono, setTelefono] = useState("");
   const [direccion, setDireccion] = useState("");
   const [notas, setNotas] = useState("");
 
+  const [detalleCliente, setDetalleCliente] = useState(null);
+  const [confirmTarget, setConfirmTarget] = useState(null);
+  const [procesandoConfirm, setProcesandoConfirm] = useState(false);
+
   async function cargar() {
     setCargando(true);
-    setError("");
+    setErrorLista("");
     try {
       const params = new URLSearchParams();
       if (busqueda.trim()) params.set("busqueda", busqueda.trim());
@@ -43,47 +71,51 @@ export function ClientesVista({ usuario, onSesionExpirada }) {
       setClientes(res.clientes ?? []);
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
-      else setError(err.message);
+      else setErrorLista(err.message);
     } finally {
       setCargando(false);
     }
   }
 
   useEffect(() => {
+    setPagina(1);
     cargar();
-  }, []);
+  }, [activoFiltro]);
 
-  function limpiarForm() {
+  const paginado = useMemo(() => paginarLocal(clientes, pagina), [clientes, pagina]);
+
+  function abrirNuevo() {
     setEditandoId(null);
     setCodigo("");
     setNombre("");
     setTelefono("");
     setDireccion("");
     setNotas("");
+    setErrorForm("");
+    setModalFormAbierto(true);
   }
 
-  function seleccionarParaEditar(c) {
+  function abrirEditar(c) {
+    setDetalleCliente(null);
     setEditandoId(c.cliente_id);
     setCodigo(c.codigo_cliente);
     setNombre(c.nombre);
     setTelefono(c.telefono ?? "");
     setDireccion(c.direccion_predeterminada ?? "");
     setNotas(c.notas ?? "");
-    setError("");
-    setAviso("");
+    setErrorForm("");
+    setModalFormAbierto(true);
   }
 
   async function guardar(e) {
     e.preventDefault();
-    setError("");
-    setAviso("");
-
+    setErrorForm("");
     if (!editandoId && !codigo.trim()) {
-      setError("El código de cliente es obligatorio.");
+      setErrorForm("El código de cliente es obligatorio.");
       return;
     }
     if (!nombre.trim()) {
-      setError("El nombre del cliente es obligatorio.");
+      setErrorForm("El nombre del cliente es obligatorio.");
       return;
     }
 
@@ -99,7 +131,7 @@ export function ClientesVista({ usuario, onSesionExpirada }) {
             notas: notas.trim() || null,
           },
         });
-        setAviso("Cliente actualizado correctamente.");
+        setAvisoGlobal("Cliente actualizado correctamente.");
       } else {
         await solicitarApi("/api/clientes", {
           method: "POST",
@@ -111,205 +143,321 @@ export function ClientesVista({ usuario, onSesionExpirada }) {
             notas: notas.trim() || null,
           },
         });
-        setAviso("Cliente registrado correctamente.");
+        setAvisoGlobal("Cliente registrado correctamente.");
       }
-      limpiarForm();
+      setModalFormAbierto(false);
       await cargar();
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
-      else setError(err.message);
+      else setErrorForm(err.message);
     } finally {
       setGuardando(false);
     }
   }
 
-  async function alternarEstado(c) {
-    const nuevoEstado = c.activo === 1 ? 0 : 1;
-    if (
-      nuevoEstado === 0 &&
-      !window.confirm(`¿Deseas desactivar al cliente ${c.codigo_cliente} — ${c.nombre}?`)
-    ) {
-      return;
-    }
-    setError("");
-    setAviso("");
+  async function ejecutarCambioEstado() {
+    if (!confirmTarget) return;
+    const nuevoEstado = confirmTarget.activo === 1 ? 0 : 1;
+    setProcesandoConfirm(true);
+    setErrorLista("");
     try {
-      await solicitarApi(`/api/clientes/${c.cliente_id}`, {
+      await solicitarApi(`/api/clientes/${confirmTarget.cliente_id}`, {
         method: "PATCH",
         body: { activo: nuevoEstado },
       });
-      setAviso(
-        nuevoEstado === 1 ? "Cliente activado correctamente." : "Cliente desactivado."
+      setAvisoGlobal(
+        nuevoEstado === 1
+          ? `Cliente ${confirmTarget.codigo_cliente} activado.`
+          : `Cliente ${confirmTarget.codigo_cliente} desactivado.`
       );
+      setConfirmTarget(null);
+      setDetalleCliente(null);
       await cargar();
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
-      else setError(err.message);
+      else setErrorLista(err.message);
+    } finally {
+      setProcesandoConfirm(false);
     }
   }
 
   return (
-    <div className={esAdmin ? "grid-2" : undefined}>
-      <section className="card">
+    <section className="card">
+      <div className="section-header">
         <h2>Clientes</h2>
-        <div className="row-actions" style={{ marginBottom: "0.75rem" }}>
-          <input
-            type="text"
-            placeholder="Buscar código o nombre..."
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            style={{ flex: 1, minWidth: "140px", padding: "0.4rem" }}
+        {esAdmin && (
+          <button type="button" className="btn" onClick={abrirNuevo}>
+            + Nuevo cliente
+          </button>
+        )}
+      </div>
+
+      {avisoGlobal && <div className="alert alert-ok">{avisoGlobal}</div>}
+
+      <form
+        className="filter-bar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setPagina(1);
+          cargar();
+        }}
+      >
+        <input
+          className="filter-grow"
+          type="text"
+          placeholder="Buscar por código o nombre..."
+          value={busqueda}
+          onChange={(e) => setBusqueda(e.target.value)}
+        />
+        {!esPromotor && (
+          <select
+            value={activoFiltro}
+            onChange={(e) => setActivoFiltro(e.target.value)}
+            aria-label="Filtrar por estado"
+          >
+            <option value="">Todos los estados</option>
+            <option value="1">Activos</option>
+            <option value="0">Inactivos</option>
+          </select>
+        )}
+        <button className="btn btn-sec" type="submit" disabled={cargando}>
+          Buscar
+        </button>
+      </form>
+
+      <EstadoLista
+        cargando={cargando}
+        vacio={clientes.length === 0}
+        error={errorLista}
+        textoCargando="Cargando clientes..."
+        textoVacio="No hay clientes registrados con los filtros actuales."
+      />
+
+      {!cargando && clientes.length > 0 && (
+        <>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Código</th>
+                  <th>Nombre</th>
+                  {!esPromotor && <th className="col-hide-sm">Teléfono</th>}
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginado.items.map((c) => (
+                  <tr key={c.cliente_id}>
+                    <td>
+                      <code>{c.codigo_cliente}</code>
+                    </td>
+                    <td>{c.nombre}</td>
+                    {!esPromotor && (
+                      <td className="col-hide-sm muted">
+                        {c.telefono ?? "Sin teléfono"}
+                      </td>
+                    )}
+                    <td>
+                      <BadgeEstado
+                        texto={c.activo === 1 ? "Activo" : "Inactivo"}
+                        variante={c.activo === 1 ? "ok" : "err"}
+                      />
+                    </td>
+                    <td>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sec btn-sm"
+                          onClick={() => setDetalleCliente(c)}
+                        >
+                          Ver detalle
+                        </button>
+                        {esAdmin && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sec btn-sm"
+                              onClick={() => abrirEditar(c)}
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sec btn-sm"
+                              onClick={() => setConfirmTarget(c)}
+                            >
+                              {c.activo === 1 ? "Desactivar" : "Activar"}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <Paginacion
+            pagina={paginado.pagina}
+            totalPaginas={paginado.totalPaginas}
+            total={paginado.total}
+            cargando={cargando}
+            onCambiarPagina={setPagina}
           />
-          {!esPromotor && (
-            <select
-              value={activoFiltro}
-              onChange={(e) => setActivoFiltro(e.target.value)}
-              style={{ padding: "0.4rem" }}
-            >
-              <option value="">Todos</option>
-              <option value="1">Activos</option>
-              <option value="0">Inactivos</option>
-            </select>
-          )}
-          <button className="btn btn-sec" type="button" onClick={cargar} disabled={cargando}>
-            Filtrar
+        </>
+      )}
+
+      <ModalBase
+        abierto={modalFormAbierto}
+        titulo={editandoId ? "Editar Cliente" : "Nuevo Cliente"}
+        onCerrar={() => !guardando && setModalFormAbierto(false)}
+      >
+        {errorForm && <div className="alert alert-err">{errorForm}</div>}
+        <form id="form-cliente" onSubmit={guardar} className="form-grid">
+          <div className="field">
+            <label htmlFor="cli-codigo">Código de cliente</label>
+            <input
+              id="cli-codigo"
+              type="text"
+              value={codigo}
+              onChange={(e) => setCodigo(e.target.value)}
+              disabled={Boolean(editandoId) || guardando}
+              placeholder="Ej.: CLI-001"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="cli-nombre">Nombre comercial / razón social</label>
+            <input
+              id="cli-nombre"
+              type="text"
+              value={nombre}
+              onChange={(e) => setNombre(e.target.value)}
+              disabled={guardando}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="cli-tel">Teléfono (opcional)</label>
+            <input
+              id="cli-tel"
+              type="text"
+              value={telefono}
+              onChange={(e) => setTelefono(e.target.value)}
+              disabled={guardando}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="cli-dir">Dirección predeterminada (opcional)</label>
+            <input
+              id="cli-dir"
+              type="text"
+              value={direccion}
+              onChange={(e) => setDireccion(e.target.value)}
+              disabled={guardando}
+            />
+          </div>
+          <div className="field field-full">
+            <label htmlFor="cli-notas">Notas (opcional)</label>
+            <textarea
+              id="cli-notas"
+              rows={2}
+              value={notas}
+              onChange={(e) => setNotas(e.target.value)}
+              disabled={guardando}
+            />
+          </div>
+        </form>
+        <div className="row-actions" style={{ justifyContent: "flex-end", marginTop: "1rem" }}>
+          <button
+            type="button"
+            className="btn btn-sec"
+            disabled={guardando}
+            onClick={() => setModalFormAbierto(false)}
+          >
+            Cancelar
+          </button>
+          <button type="submit" form="form-cliente" className="btn" disabled={guardando}>
+            {guardando ? "Guardando..." : editandoId ? "Guardar cambios" : "Registrar cliente"}
           </button>
         </div>
+      </ModalBase>
 
-        {error && !esAdmin && <div className="alert alert-err">{error}</div>}
-        {cargando ? (
-          <p className="muted">Cargando clientes...</p>
-        ) : clientes.length === 0 ? (
-          <p className="muted">No hay clientes registrados con los filtros actuales.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Código</th>
-                <th>Nombre</th>
-                {!esPromotor && <th>Contacto / Dirección</th>}
-                <th>Estado</th>
-                {esAdmin && <th></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {clientes.map((c) => (
-                <tr key={c.cliente_id}>
-                  <td>
-                    <code>{c.codigo_cliente}</code>
-                  </td>
-                  <td>{c.nombre}</td>
-                  {!esPromotor && (
-                    <td className="muted">
-                      {c.telefono ?? "Sin teléfono"}
-                      {c.direccion_predeterminada ? ` · ${c.direccion_predeterminada}` : ""}
-                    </td>
-                  )}
-                  <td>
-                    <span className={badgeActivo(c.activo)}>
-                      {c.activo === 1 ? "Activo" : "Inactivo"}
-                    </span>
-                  </td>
-                  {esAdmin && (
-                    <td className="row-actions">
-                      <button
-                        className="btn btn-sec"
-                        type="button"
-                        onClick={() => seleccionarParaEditar(c)}
-                      >
-                        Editar
-                      </button>
-                      <button
-                        className="btn btn-sec"
-                        type="button"
-                        onClick={() => alternarEstado(c)}
-                      >
-                        {c.activo === 1 ? "Desactivar" : "Activar"}
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-
-      {esAdmin && (
-        <section className="card">
-          <h3>{editandoId ? "Editar Cliente" : "Nuevo Cliente"}</h3>
-          {error && <div className="alert alert-err">{error}</div>}
-          {aviso && <div className="alert alert-ok">{aviso}</div>}
-          <form onSubmit={guardar}>
-            <div className="field">
-              <label htmlFor="cli-codigo">Código de cliente</label>
-              <input
-                id="cli-codigo"
-                type="text"
-                value={codigo}
-                onChange={(e) => setCodigo(e.target.value)}
-                disabled={Boolean(editandoId) || guardando}
-                placeholder="Ej.: CLI-001"
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="cli-nombre">Nombre comercial / razón social</label>
-              <input
-                id="cli-nombre"
-                type="text"
-                value={nombre}
-                onChange={(e) => setNombre(e.target.value)}
-                disabled={guardando}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="cli-tel">Teléfono (opcional)</label>
-              <input
-                id="cli-tel"
-                type="text"
-                value={telefono}
-                onChange={(e) => setTelefono(e.target.value)}
-                disabled={guardando}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="cli-dir">Dirección predeterminada (opcional)</label>
-              <input
-                id="cli-dir"
-                type="text"
-                value={direccion}
-                onChange={(e) => setDireccion(e.target.value)}
-                disabled={guardando}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="cli-notas">Notas (opcional)</label>
-              <textarea
-                id="cli-notas"
-                rows={2}
-                value={notas}
-                onChange={(e) => setNotas(e.target.value)}
-                disabled={guardando}
-              />
-            </div>
-            <div className="row-actions">
-              <button className="btn" type="submit" disabled={guardando}>
-                {guardando
-                  ? "Guardando..."
-                  : editandoId
-                    ? "Guardar cambios"
-                    : "Registrar cliente"}
+      <ModalDetalle
+        abierto={Boolean(detalleCliente)}
+        titulo={detalleCliente ? `Cliente ${detalleCliente.codigo_cliente}` : ""}
+        onCerrar={() => setDetalleCliente(null)}
+        secciones={
+          detalleCliente
+            ? [
+                {
+                  titulo: "Información del cliente",
+                  campos: [
+                    { etiqueta: "Código", valor: detalleCliente.codigo_cliente },
+                    { etiqueta: "Nombre", valor: detalleCliente.nombre },
+                    {
+                      etiqueta: "Estado",
+                      valor: detalleCliente.activo === 1 ? "Activo" : "Inactivo",
+                    },
+                    ...(!esPromotor
+                      ? [
+                          { etiqueta: "Teléfono", valor: detalleCliente.telefono },
+                          {
+                            etiqueta: "Dirección predeterminada",
+                            valor: detalleCliente.direccion_predeterminada,
+                          },
+                          { etiqueta: "Notas", valor: detalleCliente.notas },
+                        ]
+                      : []),
+                  ],
+                },
+              ]
+            : []
+        }
+        acciones={
+          esAdmin &&
+          detalleCliente && (
+            <>
+              <button
+                type="button"
+                className="btn btn-sec"
+                onClick={() => abrirEditar(detalleCliente)}
+              >
+                Editar
               </button>
-              {editandoId && (
-                <button className="btn btn-sec" type="button" onClick={limpiarForm}>
-                  Cancelar
-                </button>
-              )}
-            </div>
-          </form>
-        </section>
-      )}
-    </div>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => setConfirmTarget(detalleCliente)}
+              >
+                {detalleCliente.activo === 1 ? "Desactivar" : "Activar"}
+              </button>
+            </>
+          )
+        }
+      />
+
+      <ModalConfirmacion
+        abierto={Boolean(confirmTarget)}
+        titulo={
+          confirmTarget?.activo === 1 ? "Confirmar desactivación" : "Confirmar activación"
+        }
+        detalleRegistro={
+          confirmTarget
+            ? `${confirmTarget.codigo_cliente} — ${confirmTarget.nombre}`
+            : null
+        }
+        descripcion={
+          confirmTarget?.activo === 1
+            ? "El cliente quedará inactivo y no aparecerá para consultas de promotores ni nuevas asignaciones."
+            : "El cliente volverá a estar activo en el catálogo."
+        }
+        textoConfirmar={confirmTarget?.activo === 1 ? "Desactivar" : "Activar"}
+        peligroso={confirmTarget?.activo === 1}
+        procesando={procesandoConfirm}
+        onCancelar={() => setConfirmTarget(null)}
+        onConfirmar={ejecutarCambioEstado}
+      />
+    </section>
   );
 }
 
@@ -321,11 +469,17 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
   const [busqueda, setBusqueda] = useState("");
   const [familiaFiltro, setFamiliaFiltro] = useState("");
   const [tipoFiltro, setTipoFiltro] = useState("");
+  const [activoFiltro, setActivoFiltro] = useState("");
+  const [pagina, setPagina] = useState(1);
   const [cargando, setCargando] = useState(false);
   const [guardando, setGuardando] = useState(false);
-  const [error, setError] = useState("");
-  const [aviso, setAviso] = useState("");
+  const [errorLista, setErrorLista] = useState("");
+  const [avisoGlobal, setAvisoGlobal] = useState("");
+
+  // Modal Producto
+  const [modalProdAbierto, setModalProdAbierto] = useState(false);
   const [editandoId, setEditandoId] = useState(null);
+  const [errorProd, setErrorProd] = useState("");
   const [sku, setSku] = useState("");
   const [familiaId, setFamiliaId] = useState("");
   const [tipoProducto, setTipoProducto] = useState("PROPIO");
@@ -333,17 +487,27 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
   const [descripcion, setDescripcion] = useState("");
   const [unidadInventario, setUnidadInventario] = useState("kilogramos");
   const [cantidadMinima, setCantidadMinima] = useState("");
+
+  // Modal Familia
+  const [modalFamAbierto, setModalFamAbierto] = useState(false);
+  const [errorFam, setErrorFam] = useState("");
   const [codFamNuevo, setCodFamNuevo] = useState("");
   const [nomFamNuevo, setNomFamNuevo] = useState("");
+  const [descFamNuevo, setDescFamNuevo] = useState("");
+
+  const [detalleProd, setDetalleProd] = useState(null);
+  const [confirmTarget, setConfirmTarget] = useState(null);
+  const [procesandoConfirm, setProcesandoConfirm] = useState(false);
 
   async function cargar() {
     setCargando(true);
-    setError("");
+    setErrorLista("");
     try {
       const params = new URLSearchParams();
       if (busqueda.trim()) params.set("busqueda", busqueda.trim());
       if (familiaFiltro) params.set("familia_id", familiaFiltro);
       if (!esPromotor && tipoFiltro) params.set("tipo_producto", tipoFiltro);
+      if (!esPromotor && activoFiltro !== "") params.set("activo", activoFiltro);
       const q = params.toString();
       const promesas = [solicitarApi(`/api/productos${q ? `?${q}` : ""}`)];
       if (!esPromotor) {
@@ -362,27 +526,38 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
       }
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
-      else setError(err.message);
+      else setErrorLista(err.message);
     } finally {
       setCargando(false);
     }
   }
 
   useEffect(() => {
+    setPagina(1);
     cargar();
-  }, []);
+  }, [familiaFiltro, tipoFiltro, activoFiltro]);
 
-  function limpiarForm() {
+  const paginado = useMemo(() => paginarLocal(productos, pagina), [productos, pagina]);
+  const mapaFamilias = useMemo(
+    () => new Map(familias.map((f) => [f.familia_id, `${f.codigo_familia} — ${f.nombre}`])),
+    [familias]
+  );
+
+  function abrirNuevoProducto() {
     setEditandoId(null);
     setSku("");
+    setFamiliaId(familias[0] ? String(familias[0].familia_id) : "");
     setTipoProducto("PROPIO");
     setNombreComercial("");
     setDescripcion("");
     setUnidadInventario("kilogramos");
     setCantidadMinima("");
+    setErrorProd("");
+    setModalProdAbierto(true);
   }
 
-  function seleccionarParaEditar(p) {
+  function abrirEditarProducto(p) {
+    setDetalleProd(null);
     setEditandoId(p.producto_id);
     setSku(p.sku);
     setFamiliaId(String(p.familia_id));
@@ -391,29 +566,28 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
     setDescripcion(p.descripcion ?? "");
     setUnidadInventario(p.unidad_inventario);
     setCantidadMinima(p.cantidad_minima !== null ? String(p.cantidad_minima) : "");
-    setError("");
-    setAviso("");
+    setErrorProd("");
+    setModalProdAbierto(true);
   }
 
   async function guardarProducto(e) {
     e.preventDefault();
-    setError("");
-    setAviso("");
+    setErrorProd("");
 
     if (!editandoId && !sku.trim()) {
-      setError("El SKU es obligatorio.");
+      setErrorProd("El SKU es obligatorio.");
       return;
     }
     if (!familiaId) {
-      setError("Selecciona una familia de producto.");
+      setErrorProd("Selecciona una familia de producto activa.");
       return;
     }
-    if (!nombreComercial.trim() || !unidadInventario.trim()) {
-      setError("Nombre comercial y unidad de inventario son obligatorios.");
+    if (!nombreComercial.trim()) {
+      setErrorProd("El nombre comercial es obligatorio.");
       return;
     }
     if (!UNIDADES_INVENTARIO_PERMITIDAS.includes(unidadInventario)) {
-      setError(
+      setErrorProd(
         `Unidad de inventario no permitida. Selecciona una de: ${UNIDADES_INVENTARIO_PERMITIDAS.join(", ")}.`
       );
       return;
@@ -423,7 +597,7 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
     if (String(cantidadMinima).trim() !== "") {
       cantMinNum = Number(cantidadMinima);
       if (!Number.isFinite(cantMinNum) || cantMinNum <= 0) {
-        setError("La cantidad mínima debe ser un número positivo.");
+        setErrorProd("La cantidad mínima debe ser un número positivo.");
         return;
       }
     }
@@ -438,11 +612,11 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
             tipo_producto: tipoProducto,
             nombre_comercial: nombreComercial.trim(),
             descripcion: descripcion.trim() || null,
-            unidad_inventario: unidadInventario.trim(),
+            unidad_inventario: unidadInventario,
             cantidad_minima: cantMinNum,
           },
         });
-        setAviso("Producto actualizado correctamente.");
+        setAvisoGlobal("Producto actualizado correctamente.");
       } else {
         await solicitarApi("/api/productos", {
           method: "POST",
@@ -452,331 +626,522 @@ export function ProductosVista({ usuario, onSesionExpirada }) {
             tipo_producto: tipoProducto,
             nombre_comercial: nombreComercial.trim(),
             descripcion: descripcion.trim() || null,
-            unidad_inventario: unidadInventario.trim(),
+            unidad_inventario: unidadInventario,
             cantidad_minima: cantMinNum,
           },
         });
-        setAviso("Producto registrado correctamente.");
+        setAvisoGlobal("Producto registrado correctamente.");
       }
-      limpiarForm();
+      setModalProdAbierto(false);
       await cargar();
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
-      else setError(err.message);
+      else setErrorProd(err.message);
     } finally {
       setGuardando(false);
     }
   }
 
-  async function crearFamiliaRapida(e) {
+  async function guardarFamilia(e) {
     e.preventDefault();
-    setError("");
-    setAviso("");
+    setErrorFam("");
     if (!codFamNuevo.trim() || !nomFamNuevo.trim()) {
-      setError("Código y nombre de familia son obligatorios.");
+      setErrorFam("Código y nombre de familia son obligatorios.");
       return;
     }
+    setGuardando(true);
     try {
       const res = await solicitarApi("/api/familias", {
         method: "POST",
         body: {
           codigo_familia: codFamNuevo.trim(),
           nombre: nomFamNuevo.trim(),
+          descripcion: descFamNuevo.trim() || null,
         },
       });
       setCodFamNuevo("");
       setNomFamNuevo("");
+      setDescFamNuevo("");
       setFamiliaId(String(res.familia.familia_id));
-      setAviso(`Familia ${res.familia.nombre} creada.`);
+      setModalFamAbierto(false);
+      setAvisoGlobal(`Familia ${res.familia.nombre} creada correctamente.`);
       await cargar();
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
-      else setError(err.message);
+      else setErrorFam(err.message);
+    } finally {
+      setGuardando(false);
     }
   }
 
-  async function alternarEstado(p) {
-    const nuevoEstado = p.activo === 1 ? 0 : 1;
-    if (
-      nuevoEstado === 0 &&
-      !window.confirm(`¿Deseas desactivar el producto ${p.sku} — ${p.nombre_comercial}?`)
-    ) {
-      return;
-    }
-    setError("");
-    setAviso("");
+  async function ejecutarCambioEstado() {
+    if (!confirmTarget) return;
+    const nuevoEstado = confirmTarget.activo === 1 ? 0 : 1;
+    setProcesandoConfirm(true);
+    setErrorLista("");
     try {
-      await solicitarApi(`/api/productos/${p.producto_id}`, {
+      await solicitarApi(`/api/productos/${confirmTarget.producto_id}`, {
         method: "PATCH",
         body: { activo: nuevoEstado },
       });
-      setAviso(
-        nuevoEstado === 1 ? "Producto activado." : "Producto desactivado."
+      setAvisoGlobal(
+        nuevoEstado === 1
+          ? `Producto ${confirmTarget.sku} activado.`
+          : `Producto ${confirmTarget.sku} desactivado.`
       );
+      setConfirmTarget(null);
+      setDetalleProd(null);
       await cargar();
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
-      else setError(err.message);
+      else setErrorLista(err.message);
+    } finally {
+      setProcesandoConfirm(false);
     }
   }
 
   return (
-    <div className={esAdmin ? "grid-2" : undefined}>
-      <section className="card">
+    <section className="card">
+      <div className="section-header">
         <h2>Productos</h2>
-        <div className="row-actions" style={{ marginBottom: "0.75rem" }}>
-          <input
-            type="text"
-            placeholder="Buscar SKU o nombre..."
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            style={{ flex: 1, minWidth: "130px", padding: "0.4rem" }}
+        {esAdmin && (
+          <div className="row-actions">
+            <button
+              type="button"
+              className="btn btn-sec"
+              onClick={() => {
+                setErrorFam("");
+                setModalFamAbierto(true);
+              }}
+            >
+              + Nueva familia
+            </button>
+            <button type="button" className="btn" onClick={abrirNuevoProducto}>
+              + Nuevo producto
+            </button>
+          </div>
+        )}
+      </div>
+
+      {avisoGlobal && <div className="alert alert-ok">{avisoGlobal}</div>}
+
+      <form
+        className="filter-bar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setPagina(1);
+          cargar();
+        }}
+      >
+        <input
+          className="filter-grow"
+          type="text"
+          placeholder="Buscar por SKU o nombre..."
+          value={busqueda}
+          onChange={(e) => setBusqueda(e.target.value)}
+        />
+        {!esPromotor && (
+          <>
+            <select
+              value={familiaFiltro}
+              onChange={(e) => setFamiliaFiltro(e.target.value)}
+              aria-label="Filtrar por familia"
+            >
+              <option value="">Todas las familias</option>
+              {familias.map((f) => (
+                <option key={f.familia_id} value={f.familia_id}>
+                  {f.nombre}
+                </option>
+              ))}
+            </select>
+            <select
+              value={tipoFiltro}
+              onChange={(e) => setTipoFiltro(e.target.value)}
+              aria-label="Filtrar por tipo"
+            >
+              <option value="">Todos los tipos</option>
+              {TIPOS_PRODUCTO_PERMITIDOS.map((tipo) => (
+                <option key={tipo} value={tipo}>
+                  {tipo}
+                </option>
+              ))}
+            </select>
+            <select
+              value={activoFiltro}
+              onChange={(e) => setActivoFiltro(e.target.value)}
+              aria-label="Filtrar por estado"
+            >
+              <option value="">Todos los estados</option>
+              <option value="1">Activos</option>
+              <option value="0">Inactivos</option>
+            </select>
+          </>
+        )}
+        <button className="btn btn-sec" type="submit" disabled={cargando}>
+          Buscar
+        </button>
+      </form>
+
+      <EstadoLista
+        cargando={cargando}
+        vacio={productos.length === 0}
+        error={errorLista}
+        textoCargando="Cargando productos..."
+        textoVacio="No hay productos registrados con estos filtros."
+      />
+
+      {!cargando && productos.length > 0 && (
+        <>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>SKU</th>
+                  <th>Nombre</th>
+                  {!esPromotor && <th className="col-hide-sm">Tipo</th>}
+                  <th className="col-hide-md">Unidad</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginado.items.map((p) => (
+                  <tr key={p.producto_id}>
+                    <td>
+                      <code>{p.sku}</code>
+                    </td>
+                    <td>{p.nombre_comercial}</td>
+                    {!esPromotor && <td className="col-hide-sm">{p.tipo_producto}</td>}
+                    <td className="col-hide-md muted">{p.unidad_inventario}</td>
+                    <td>
+                      <BadgeEstado
+                        texto={p.activo === 1 ? "Activo" : "Inactivo"}
+                        variante={p.activo === 1 ? "ok" : "err"}
+                      />
+                    </td>
+                    <td>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sec btn-sm"
+                          onClick={() => setDetalleProd(p)}
+                        >
+                          Ver detalle
+                        </button>
+                        {esAdmin && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sec btn-sm"
+                              onClick={() => abrirEditarProducto(p)}
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sec btn-sm"
+                              onClick={() => setConfirmTarget(p)}
+                            >
+                              {p.activo === 1 ? "Desactivar" : "Activar"}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <Paginacion
+            pagina={paginado.pagina}
+            totalPaginas={paginado.totalPaginas}
+            total={paginado.total}
+            cargando={cargando}
+            onCambiarPagina={setPagina}
           />
-          {!esPromotor && (
-            <>
-              <select
-                value={familiaFiltro}
-                onChange={(e) => setFamiliaFiltro(e.target.value)}
-                style={{ padding: "0.4rem" }}
-              >
-                <option value="">Todas las familias</option>
-                {familias.map((f) => (
-                  <option key={f.familia_id} value={f.familia_id}>
-                    {f.nombre}
+        </>
+      )}
+
+      <ModalBase
+        abierto={modalProdAbierto}
+        titulo={editandoId ? "Editar Producto" : "Nuevo Producto"}
+        onCerrar={() => !guardando && setModalProdAbierto(false)}
+      >
+        {errorProd && <div className="alert alert-err">{errorProd}</div>}
+        <form id="form-producto" onSubmit={guardarProducto} className="form-grid">
+          <div className="field">
+            <label htmlFor="prod-sku">SKU único</label>
+            <input
+              id="prod-sku"
+              type="text"
+              value={sku}
+              onChange={(e) => setSku(e.target.value)}
+              disabled={Boolean(editandoId) || guardando}
+              placeholder="Ej.: GG-SAL-001"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="prod-fam">Familia de producto</label>
+            <select
+              id="prod-fam"
+              value={familiaId}
+              onChange={(e) => setFamiliaId(e.target.value)}
+              disabled={guardando || familias.length === 0}
+            >
+              <option value="">
+                {familias.length === 0
+                  ? "-- Sin familias activas --"
+                  : "-- Selecciona familia --"}
+              </option>
+              {familias.map((f) => (
+                <option key={f.familia_id} value={f.familia_id}>
+                  {f.codigo_familia} — {f.nombre}
+                </option>
+              ))}
+            </select>
+            {familias.length === 0 && (
+              <div className="field-error">
+                No hay familias activas.{" "}
+                <button
+                  type="button"
+                  className="btn btn-sec btn-sm"
+                  onClick={() => {
+                    setModalProdAbierto(false);
+                    setModalFamAbierto(true);
+                  }}
+                >
+                  Crear familia
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="field">
+            <label htmlFor="prod-tipo">Tipo de producto</label>
+            <select
+              id="prod-tipo"
+              value={tipoProducto}
+              onChange={(e) => setTipoProducto(e.target.value)}
+              disabled={guardando}
+            >
+              {TIPOS_PRODUCTO_PERMITIDOS.map((tipo) => (
+                <option key={tipo} value={tipo}>
+                  {tipo}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="prod-nom">Nombre comercial</label>
+            <input
+              id="prod-nom"
+              type="text"
+              value={nombreComercial}
+              onChange={(e) => setNombreComercial(e.target.value)}
+              disabled={guardando}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="prod-uni">Unidad de inventario</label>
+            <select
+              id="prod-uni"
+              value={unidadInventario}
+              onChange={(e) => setUnidadInventario(e.target.value)}
+              disabled={guardando}
+            >
+              {!UNIDADES_INVENTARIO_PERMITIDAS.includes(unidadInventario) &&
+                unidadInventario && (
+                  <option value={unidadInventario} disabled>
+                    {unidadInventario} (histórica — selecciona una unidad autorizada)
                   </option>
-                ))}
-              </select>
-              <select
-                value={tipoFiltro}
-                onChange={(e) => setTipoFiltro(e.target.value)}
-                style={{ padding: "0.4rem" }}
-              >
-                <option value="">Todos los tipos</option>
-                {TIPOS_PRODUCTO_PERMITIDOS.map((tipo) => (
-                  <option key={tipo} value={tipo}>
-                    {tipo}
-                  </option>
-                ))}
-              </select>
-            </>
-          )}
-          <button className="btn btn-sec" type="button" onClick={cargar} disabled={cargando}>
-            Filtrar
+                )}
+              {UNIDADES_INVENTARIO_PERMITIDAS.map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="prod-min">Cantidad mínima (opcional)</label>
+            <input
+              id="prod-min"
+              type="number"
+              step="any"
+              value={cantidadMinima}
+              onChange={(e) => setCantidadMinima(e.target.value)}
+              disabled={guardando}
+            />
+          </div>
+          <div className="field field-full">
+            <label htmlFor="prod-desc">Descripción (opcional)</label>
+            <textarea
+              id="prod-desc"
+              rows={2}
+              value={descripcion}
+              onChange={(e) => setDescripcion(e.target.value)}
+              disabled={guardando}
+            />
+          </div>
+        </form>
+        <div className="row-actions" style={{ justifyContent: "flex-end", marginTop: "1rem" }}>
+          <button
+            type="button"
+            className="btn btn-sec"
+            disabled={guardando}
+            onClick={() => setModalProdAbierto(false)}
+          >
+            Cancelar
+          </button>
+          <button type="submit" form="form-producto" className="btn" disabled={guardando}>
+            {guardando
+              ? "Guardando..."
+              : editandoId
+                ? "Guardar cambios"
+                : "Registrar producto"}
           </button>
         </div>
+      </ModalBase>
 
-        {error && !esAdmin && <div className="alert alert-err">{error}</div>}
-        {cargando ? (
-          <p className="muted">Cargando productos...</p>
-        ) : productos.length === 0 ? (
-          <p className="muted">No hay productos registrados con estos filtros.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>SKU</th>
-                <th>Nombre</th>
-                {!esPromotor && <th>Tipo</th>}
-                <th>Unidad / Mín.</th>
-                <th>Estado</th>
-                {esAdmin && <th></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {productos.map((p) => (
-                <tr key={p.producto_id}>
-                  <td>
-                    <code>{p.sku}</code>
-                  </td>
-                  <td>{p.nombre_comercial}</td>
-                  {!esPromotor && <td>{p.tipo_producto}</td>}
-                  <td className="muted">
-                    {p.unidad_inventario}
-                    {p.cantidad_minima !== null ? ` (mín. ${p.cantidad_minima})` : ""}
-                  </td>
-                  <td>
-                    <span className={badgeActivo(p.activo)}>
-                      {p.activo === 1 ? "Activo" : "Inactivo"}
-                    </span>
-                  </td>
-                  {esAdmin && (
-                    <td className="row-actions">
-                      <button
-                        className="btn btn-sec"
-                        type="button"
-                        onClick={() => seleccionarParaEditar(p)}
-                      >
-                        Editar
-                      </button>
-                      <button
-                        className="btn btn-sec"
-                        type="button"
-                        onClick={() => alternarEstado(p)}
-                      >
-                        {p.activo === 1 ? "Desactivar" : "Activar"}
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-
-      {esAdmin && (
-        <div>
-          <section className="card">
-            <h3>{editandoId ? "Editar Producto" : "Nuevo Producto"}</h3>
-            {error && <div className="alert alert-err">{error}</div>}
-            {aviso && <div className="alert alert-ok">{aviso}</div>}
-            <form onSubmit={guardarProducto}>
-              <div className="field">
-                <label htmlFor="prod-sku">SKU único</label>
-                <input
-                  id="prod-sku"
-                  type="text"
-                  value={sku}
-                  onChange={(e) => setSku(e.target.value)}
-                  disabled={Boolean(editandoId) || guardando}
-                  placeholder="Ej.: GG-SAL-001"
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="prod-fam">Familia de producto</label>
-                <select
-                  id="prod-fam"
-                  value={familiaId}
-                  onChange={(e) => setFamiliaId(e.target.value)}
-                  disabled={guardando || familias.length === 0}
-                >
-                  <option value="">
-                    {familias.length === 0
-                      ? "-- Sin familias activas registradas --"
-                      : "-- Selecciona familia --"}
-                  </option>
-                  {familias.map((f) => (
-                    <option key={f.familia_id} value={f.familia_id}>
-                      {f.codigo_familia} — {f.nombre}
-                    </option>
-                  ))}
-                </select>
-                {familias.length === 0 && (
-                  <p className="muted" style={{ marginTop: "0.25rem" }}>
-                    No hay familias activas. Crea una familia primero en{" "}
-                    <a href="#nueva-familia-auxiliar">Nueva Familia Auxiliar</a>.
-                  </p>
-                )}
-              </div>
-              <div className="field">
-                <label htmlFor="prod-tipo">Tipo de producto</label>
-                <select
-                  id="prod-tipo"
-                  value={tipoProducto}
-                  onChange={(e) => setTipoProducto(e.target.value)}
-                  disabled={guardando}
-                >
-                  {TIPOS_PRODUCTO_PERMITIDOS.map((tipo) => (
-                    <option key={tipo} value={tipo}>
-                      {tipo}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="prod-nom">Nombre comercial</label>
-                <input
-                  id="prod-nom"
-                  type="text"
-                  value={nombreComercial}
-                  onChange={(e) => setNombreComercial(e.target.value)}
-                  disabled={guardando}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="prod-uni">Unidad de inventario</label>
-                <select
-                  id="prod-uni"
-                  value={unidadInventario}
-                  onChange={(e) => setUnidadInventario(e.target.value)}
-                  disabled={guardando}
-                >
-                  {!UNIDADES_INVENTARIO_PERMITIDAS.includes(unidadInventario) &&
-                    unidadInventario && (
-                      <option value={unidadInventario} disabled>
-                        {unidadInventario} (histórica — selecciona una unidad autorizada)
-                      </option>
-                    )}
-                  {UNIDADES_INVENTARIO_PERMITIDAS.map((u) => (
-                    <option key={u} value={u}>
-                      {u}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="prod-min">Cantidad mínima (opcional)</label>
-                <input
-                  id="prod-min"
-                  type="number"
-                  step="any"
-                  value={cantidadMinima}
-                  onChange={(e) => setCantidadMinima(e.target.value)}
-                  disabled={guardando}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="prod-desc">Descripción (opcional)</label>
-                <textarea
-                  id="prod-desc"
-                  rows={2}
-                  value={descripcion}
-                  onChange={(e) => setDescripcion(e.target.value)}
-                  disabled={guardando}
-                />
-              </div>
-              <div className="row-actions">
-                <button className="btn" type="submit" disabled={guardando}>
-                  {guardando
-                    ? "Guardando..."
-                    : editandoId
-                      ? "Guardar cambios"
-                      : "Registrar producto"}
-                </button>
-                {editandoId && (
-                  <button className="btn btn-sec" type="button" onClick={limpiarForm}>
-                    Cancelar
-                  </button>
-                )}
-              </div>
-            </form>
-          </section>
-
-          <section className="card" id="nueva-familia-auxiliar">
-            <h4>Nueva Familia Auxiliar</h4>
-            <form onSubmit={crearFamiliaRapida} className="row-actions">
-              <input
-                type="text"
-                placeholder="Código (ej. FAM-EMB)"
-                value={codFamNuevo}
-                onChange={(e) => setCodFamNuevo(e.target.value)}
-                style={{ flex: 1, padding: "0.4rem" }}
-              />
-              <input
-                type="text"
-                placeholder="Nombre"
-                value={nomFamNuevo}
-                onChange={(e) => setNomFamNuevo(e.target.value)}
-                style={{ flex: 1, padding: "0.4rem" }}
-              />
-              <button className="btn btn-sec" type="submit">
-                Crear familia
-              </button>
-            </form>
-          </section>
+      <ModalBase
+        abierto={modalFamAbierto}
+        titulo="Nueva Familia de Producto"
+        onCerrar={() => !guardando && setModalFamAbierto(false)}
+        ancho="480px"
+      >
+        {errorFam && <div className="alert alert-err">{errorFam}</div>}
+        <form id="form-familia" onSubmit={guardarFamilia}>
+          <div className="field">
+            <label htmlFor="fam-cod">Código de familia</label>
+            <input
+              id="fam-cod"
+              type="text"
+              placeholder="Ej.: FAM-EMB"
+              value={codFamNuevo}
+              onChange={(e) => setCodFamNuevo(e.target.value)}
+              disabled={guardando}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="fam-nom">Nombre</label>
+            <input
+              id="fam-nom"
+              type="text"
+              value={nomFamNuevo}
+              onChange={(e) => setNomFamNuevo(e.target.value)}
+              disabled={guardando}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="fam-desc">Descripción (opcional)</label>
+            <input
+              id="fam-desc"
+              type="text"
+              value={descFamNuevo}
+              onChange={(e) => setDescFamNuevo(e.target.value)}
+              disabled={guardando}
+            />
+          </div>
+        </form>
+        <div className="row-actions" style={{ justifyContent: "flex-end", marginTop: "1rem" }}>
+          <button
+            type="button"
+            className="btn btn-sec"
+            disabled={guardando}
+            onClick={() => setModalFamAbierto(false)}
+          >
+            Cancelar
+          </button>
+          <button type="submit" form="form-familia" className="btn" disabled={guardando}>
+            {guardando ? "Guardando..." : "Crear familia"}
+          </button>
         </div>
-      )}
-    </div>
+      </ModalBase>
+
+      <ModalDetalle
+        abierto={Boolean(detalleProd)}
+        titulo={detalleProd ? `Producto ${detalleProd.sku}` : ""}
+        onCerrar={() => setDetalleProd(null)}
+        secciones={
+          detalleProd
+            ? [
+                {
+                  titulo: "Información comercial",
+                  campos: [
+                    { etiqueta: "SKU", valor: detalleProd.sku },
+                    { etiqueta: "Nombre comercial", valor: detalleProd.nombre_comercial },
+                    {
+                      etiqueta: "Familia",
+                      valor:
+                        mapaFamilias.get(detalleProd.familia_id) ??
+                        `Familia #${detalleProd.familia_id}`,
+                    },
+                    ...(!esPromotor
+                      ? [{ etiqueta: "Tipo de producto", valor: detalleProd.tipo_producto }]
+                      : []),
+                    {
+                      etiqueta: "Unidad de inventario",
+                      valor: detalleProd.unidad_inventario,
+                    },
+                    {
+                      etiqueta: "Cantidad mínima",
+                      valor: detalleProd.cantidad_minima,
+                    },
+                    {
+                      etiqueta: "Estado",
+                      valor: detalleProd.activo === 1 ? "Activo" : "Inactivo",
+                    },
+                    { etiqueta: "Descripción", valor: detalleProd.descripcion },
+                  ],
+                },
+              ]
+            : []
+        }
+        acciones={
+          esAdmin &&
+          detalleProd && (
+            <>
+              <button
+                type="button"
+                className="btn btn-sec"
+                onClick={() => abrirEditarProducto(detalleProd)}
+              >
+                Editar
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => setConfirmTarget(detalleProd)}
+              >
+                {detalleProd.activo === 1 ? "Desactivar" : "Activar"}
+              </button>
+            </>
+          )
+        }
+      />
+
+      <ModalConfirmacion
+        abierto={Boolean(confirmTarget)}
+        titulo={
+          confirmTarget?.activo === 1 ? "Confirmar desactivación" : "Confirmar activación"
+        }
+        detalleRegistro={
+          confirmTarget
+            ? `${confirmTarget.sku} — ${confirmTarget.nombre_comercial}`
+            : null
+        }
+        descripcion={
+          confirmTarget?.activo === 1
+            ? "El producto quedará inactivo y dejará de mostrarse a los promotores."
+            : "El producto volverá a estar activo en el catálogo."
+        }
+        textoConfirmar={confirmTarget?.activo === 1 ? "Desactivar" : "Activar"}
+        peligroso={confirmTarget?.activo === 1}
+        procesando={procesandoConfirm}
+        onCancelar={() => setConfirmTarget(null)}
+        onConfirmar={ejecutarCambioEstado}
+      />
+    </section>
   );
 }
 
@@ -784,64 +1149,89 @@ export function PromotoresVista({ usuario, onSesionExpirada }) {
   const esAdmin = usuario.rol === "ADMINISTRADOR";
   const [promotores, setPromotores] = useState([]);
   const [busqueda, setBusqueda] = useState("");
+  const [activoFiltro, setActivoFiltro] = useState("");
+  const [pagina, setPagina] = useState(1);
   const [cargando, setCargando] = useState(false);
   const [guardando, setGuardando] = useState(false);
-  const [error, setError] = useState("");
-  const [aviso, setAviso] = useState("");
+  const [errorLista, setErrorLista] = useState("");
+  const [avisoGlobal, setAvisoGlobal] = useState("");
+
+  const [modalFormAbierto, setModalFormAbierto] = useState(false);
   const [editandoId, setEditandoId] = useState(null);
+  const [errorForm, setErrorForm] = useState("");
   const [codigo, setCodigo] = useState("");
   const [nombre, setNombre] = useState("");
   const [correoElectronico, setCorreoElectronico] = useState("");
   const [telefonoCelular, setTelefonoCelular] = useState("");
 
+  const [detalleProm, setDetalleProm] = useState(null);
+  const [confirmTarget, setConfirmTarget] = useState(null);
+  const [procesandoConfirm, setProcesandoConfirm] = useState(false);
+
   async function cargar() {
     setCargando(true);
-    setError("");
+    setErrorLista("");
     try {
       const params = new URLSearchParams();
       if (busqueda.trim()) params.set("busqueda", busqueda.trim());
+      if (activoFiltro !== "") params.set("activo", activoFiltro);
       const q = params.toString();
       const res = await solicitarApi(`/api/promotores${q ? `?${q}` : ""}`);
       setPromotores(res.promotores ?? []);
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
-      else setError(err.message);
+      else setErrorLista(err.message);
     } finally {
       setCargando(false);
     }
   }
 
   useEffect(() => {
+    setPagina(1);
     cargar();
-  }, []);
+  }, [activoFiltro]);
 
-  function limpiarForm() {
+  const paginado = useMemo(() => paginarLocal(promotores, pagina), [promotores, pagina]);
+
+  function abrirNuevo() {
     setEditandoId(null);
     setCodigo("");
     setNombre("");
     setCorreoElectronico("");
     setTelefonoCelular("");
+    setErrorForm("");
+    setModalFormAbierto(true);
+  }
+
+  function abrirEditar(p) {
+    setDetalleProm(null);
+    setEditandoId(p.promotor_id);
+    setCodigo(p.codigo_promotor);
+    setNombre(p.nombre);
+    setCorreoElectronico(p.correo_electronico ?? "");
+    setTelefonoCelular(p.telefono_celular ?? "");
+    setErrorForm("");
+    setModalFormAbierto(true);
   }
 
   async function guardar(e) {
     e.preventDefault();
-    setError("");
-    setAviso("");
+    setErrorForm("");
 
     if (!editandoId && !/^PRM-\d{3,}$/.test(codigo.trim())) {
-      setError("El código debe cumplir el formato PRM- seguido de 3 o más dígitos.");
+      setErrorForm("El código debe cumplir el formato PRM- seguido de 3 o más dígitos.");
       return;
     }
     if (!nombre.trim()) {
-      setError("El nombre del promotor es obligatorio.");
+      setErrorForm("El nombre del promotor es obligatorio.");
       return;
     }
     if (!esCorreoElectronicoValido(correoElectronico)) {
-      setError("El correo electrónico no tiene un formato válido.");
+      setErrorForm("El correo electrónico no tiene un formato válido.");
       return;
     }
     if (!esTelefonoCelularValido(telefonoCelular)) {
-      setError(
+      setErrorForm(
         "El teléfono celular debe contener entre 7 y 15 dígitos (opcionalmente precedido por +)."
       );
       return;
@@ -861,7 +1251,7 @@ export function PromotoresVista({ usuario, onSesionExpirada }) {
             telefono_celular: telefonoNormalizado,
           },
         });
-        setAviso("Promotor actualizado correctamente.");
+        setAvisoGlobal("Promotor actualizado correctamente.");
       } else {
         await solicitarApi("/api/promotores", {
           method: "POST",
@@ -872,194 +1262,315 @@ export function PromotoresVista({ usuario, onSesionExpirada }) {
             telefono_celular: telefonoNormalizado,
           },
         });
-        setAviso("Promotor registrado correctamente.");
+        setAvisoGlobal("Promotor registrado correctamente.");
       }
-      limpiarForm();
+      setModalFormAbierto(false);
       await cargar();
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
-      else setError(err.message);
+      else setErrorForm(err.message);
     } finally {
       setGuardando(false);
     }
   }
 
-  async function alternarEstado(p) {
-    const nuevoEstado = p.activo === 1 ? 0 : 1;
-    if (
-      nuevoEstado === 0 &&
-      !window.confirm(`¿Deseas desactivar al promotor ${p.codigo_promotor} — ${p.nombre}?`)
-    ) {
-      return;
-    }
-    setError("");
-    setAviso("");
+  async function ejecutarCambioEstado() {
+    if (!confirmTarget) return;
+    const nuevoEstado = confirmTarget.activo === 1 ? 0 : 1;
+    setProcesandoConfirm(true);
+    setErrorLista("");
     try {
-      await solicitarApi(`/api/promotores/${p.promotor_id}`, {
+      await solicitarApi(`/api/promotores/${confirmTarget.promotor_id}`, {
         method: "PATCH",
         body: { activo: nuevoEstado },
       });
-      setAviso(
-        nuevoEstado === 1 ? "Promotor activado." : "Promotor desactivado."
+      setAvisoGlobal(
+        nuevoEstado === 1
+          ? `Promotor ${confirmTarget.codigo_promotor} activado.`
+          : `Promotor ${confirmTarget.codigo_promotor} desactivado.`
       );
+      setConfirmTarget(null);
+      setDetalleProm(null);
       await cargar();
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
-      else setError(err.message);
+      else setErrorLista(err.message);
+    } finally {
+      setProcesandoConfirm(false);
     }
   }
 
   return (
-    <div className={esAdmin ? "grid-2" : undefined}>
-      <section className="card">
+    <section className="card">
+      <div className="section-header">
         <h2>Promotores</h2>
-        <div className="row-actions" style={{ marginBottom: "0.75rem" }}>
-          <input
-            type="text"
-            placeholder="Buscar por código PRM- o nombre..."
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            style={{ flex: 1, padding: "0.4rem" }}
+        {esAdmin && (
+          <button type="button" className="btn" onClick={abrirNuevo}>
+            + Nuevo promotor
+          </button>
+        )}
+      </div>
+
+      {avisoGlobal && <div className="alert alert-ok">{avisoGlobal}</div>}
+
+      <form
+        className="filter-bar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setPagina(1);
+          cargar();
+        }}
+      >
+        <input
+          className="filter-grow"
+          type="text"
+          placeholder="Buscar por código PRM- o nombre..."
+          value={busqueda}
+          onChange={(e) => setBusqueda(e.target.value)}
+        />
+        <select
+          value={activoFiltro}
+          onChange={(e) => setActivoFiltro(e.target.value)}
+          aria-label="Filtrar por estado"
+        >
+          <option value="">Todos los estados</option>
+          <option value="1">Activos</option>
+          <option value="0">Inactivos</option>
+        </select>
+        <button className="btn btn-sec" type="submit" disabled={cargando}>
+          Buscar
+        </button>
+      </form>
+
+      <EstadoLista
+        cargando={cargando}
+        vacio={promotores.length === 0}
+        error={errorLista}
+        textoCargando="Cargando promotores..."
+        textoVacio="No hay promotores registrados."
+      />
+
+      {!cargando && promotores.length > 0 && (
+        <>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Código</th>
+                  <th>Nombre</th>
+                  {esAdmin && <th className="col-hide-sm">Contacto</th>}
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginado.items.map((p) => (
+                  <tr key={p.promotor_id}>
+                    <td>
+                      <code>{p.codigo_promotor}</code>
+                    </td>
+                    <td>{p.nombre}</td>
+                    {esAdmin && (
+                      <td className="col-hide-sm muted">
+                        {p.correo_electronico ?? "Sin correo"}
+                        <br />
+                        {p.telefono_celular ?? "Sin celular"}
+                      </td>
+                    )}
+                    <td>
+                      <BadgeEstado
+                        texto={p.activo === 1 ? "Activo" : "Inactivo"}
+                        variante={p.activo === 1 ? "ok" : "err"}
+                      />
+                    </td>
+                    <td>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sec btn-sm"
+                          onClick={() => setDetalleProm(p)}
+                        >
+                          Ver detalle
+                        </button>
+                        {esAdmin && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sec btn-sm"
+                              onClick={() => abrirEditar(p)}
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sec btn-sm"
+                              onClick={() => setConfirmTarget(p)}
+                            >
+                              {p.activo === 1 ? "Desactivar" : "Activar"}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <Paginacion
+            pagina={paginado.pagina}
+            totalPaginas={paginado.totalPaginas}
+            total={paginado.total}
+            cargando={cargando}
+            onCambiarPagina={setPagina}
           />
-          <button className="btn btn-sec" type="button" onClick={cargar} disabled={cargando}>
-            Buscar
+        </>
+      )}
+
+      <ModalBase
+        abierto={modalFormAbierto}
+        titulo={editandoId ? "Editar Promotor" : "Nuevo Promotor"}
+        onCerrar={() => !guardando && setModalFormAbierto(false)}
+      >
+        {errorForm && <div className="alert alert-err">{errorForm}</div>}
+        <form id="form-promotor" onSubmit={guardar} className="form-grid">
+          <div className="field">
+            <label htmlFor="prm-cod">Código (formato PRM-XXX)</label>
+            <input
+              id="prm-cod"
+              type="text"
+              value={codigo}
+              onChange={(e) => setCodigo(e.target.value)}
+              disabled={Boolean(editandoId) || guardando}
+              placeholder="Ej.: PRM-001"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="prm-nom">Nombre del promotor</label>
+            <input
+              id="prm-nom"
+              type="text"
+              value={nombre}
+              onChange={(e) => setNombre(e.target.value)}
+              disabled={guardando}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="prm-correo">Correo electrónico personal (opcional)</label>
+            <input
+              id="prm-correo"
+              type="email"
+              value={correoElectronico}
+              onChange={(e) => setCorreoElectronico(e.target.value)}
+              disabled={guardando}
+              placeholder="promotor@ejemplo.com"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="prm-tel">Teléfono celular personal (opcional)</label>
+            <input
+              id="prm-tel"
+              type="tel"
+              value={telefonoCelular}
+              onChange={(e) => setTelefonoCelular(e.target.value)}
+              disabled={guardando}
+              placeholder="Ej.: +58 414 1234567"
+            />
+          </div>
+        </form>
+        <div className="row-actions" style={{ justifyContent: "flex-end", marginTop: "1rem" }}>
+          <button
+            type="button"
+            className="btn btn-sec"
+            disabled={guardando}
+            onClick={() => setModalFormAbierto(false)}
+          >
+            Cancelar
+          </button>
+          <button type="submit" form="form-promotor" className="btn" disabled={guardando}>
+            {guardando ? "Guardando..." : editandoId ? "Guardar cambios" : "Registrar promotor"}
           </button>
         </div>
+      </ModalBase>
 
-        {cargando ? (
-          <p className="muted">Cargando promotores...</p>
-        ) : promotores.length === 0 ? (
-          <p className="muted">No hay promotores registrados.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Código</th>
-                <th>Nombre</th>
-                {esAdmin && <th>Contacto</th>}
-                <th>Estado</th>
-                {esAdmin && <th></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {promotores.map((p) => (
-                <tr key={p.promotor_id}>
-                  <td>
-                    <code>{p.codigo_promotor}</code>
-                  </td>
-                  <td>{p.nombre}</td>
-                  {esAdmin && (
-                    <td className="muted">
-                      {p.correo_electronico ?? "Sin correo"}
-                      <br />
-                      {p.telefono_celular ?? "Sin celular"}
-                    </td>
-                  )}
-                  <td>
-                    <span className={badgeActivo(p.activo)}>
-                      {p.activo === 1 ? "Activo" : "Inactivo"}
-                    </span>
-                  </td>
-                  {esAdmin && (
-                    <td className="row-actions">
-                      <button
-                        className="btn btn-sec"
-                        type="button"
-                        onClick={() => {
-                          setEditandoId(p.promotor_id);
-                          setCodigo(p.codigo_promotor);
-                          setNombre(p.nombre);
-                          setCorreoElectronico(p.correo_electronico ?? "");
-                          setTelefonoCelular(p.telefono_celular ?? "");
-                          setError("");
-                          setAviso("");
-                        }}
-                      >
-                        Editar
-                      </button>
-                      <button
-                        className="btn btn-sec"
-                        type="button"
-                        onClick={() => alternarEstado(p)}
-                      >
-                        {p.activo === 1 ? "Desactivar" : "Activar"}
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-
-      {esAdmin && (
-        <section className="card">
-          <h3>{editandoId ? "Editar Promotor" : "Nuevo Promotor"}</h3>
-          {error && <div className="alert alert-err">{error}</div>}
-          {aviso && <div className="alert alert-ok">{aviso}</div>}
-          <form onSubmit={guardar}>
-            <div className="field">
-              <label htmlFor="prm-cod">Código (formato PRM-XXX)</label>
-              <input
-                id="prm-cod"
-                type="text"
-                value={codigo}
-                onChange={(e) => setCodigo(e.target.value)}
-                disabled={Boolean(editandoId) || guardando}
-                placeholder="Ej.: PRM-001"
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="prm-nom">Nombre del promotor</label>
-              <input
-                id="prm-nom"
-                type="text"
-                value={nombre}
-                onChange={(e) => setNombre(e.target.value)}
-                disabled={guardando}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="prm-correo">Correo electrónico personal (opcional)</label>
-              <input
-                id="prm-correo"
-                type="email"
-                value={correoElectronico}
-                onChange={(e) => setCorreoElectronico(e.target.value)}
-                disabled={guardando}
-                placeholder="promotor@ejemplo.com"
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="prm-tel">Teléfono celular personal (opcional)</label>
-              <input
-                id="prm-tel"
-                type="tel"
-                value={telefonoCelular}
-                onChange={(e) => setTelefonoCelular(e.target.value)}
-                disabled={guardando}
-                placeholder="Ej.: +58 414 1234567"
-              />
-            </div>
-            <div className="row-actions">
-              <button className="btn" type="submit" disabled={guardando}>
-                {guardando
-                  ? "Guardando..."
-                  : editandoId
-                    ? "Guardar cambios"
-                    : "Registrar promotor"}
+      <ModalDetalle
+        abierto={Boolean(detalleProm)}
+        titulo={detalleProm ? `Promotor ${detalleProm.codigo_promotor}` : ""}
+        onCerrar={() => setDetalleProm(null)}
+        secciones={
+          detalleProm
+            ? [
+                {
+                  titulo: "Identidad comercial",
+                  campos: [
+                    { etiqueta: "Código", valor: detalleProm.codigo_promotor },
+                    { etiqueta: "Nombre", valor: detalleProm.nombre },
+                    {
+                      etiqueta: "Estado",
+                      valor: detalleProm.activo === 1 ? "Activo" : "Inactivo",
+                    },
+                    ...(esAdmin
+                      ? [
+                          {
+                            etiqueta: "Correo electrónico",
+                            valor: detalleProm.correo_electronico,
+                          },
+                          {
+                            etiqueta: "Teléfono celular",
+                            valor: detalleProm.telefono_celular,
+                          },
+                        ]
+                      : []),
+                  ],
+                },
+              ]
+            : []
+        }
+        acciones={
+          esAdmin &&
+          detalleProm && (
+            <>
+              <button
+                type="button"
+                className="btn btn-sec"
+                onClick={() => abrirEditar(detalleProm)}
+              >
+                Editar
               </button>
-              {editandoId && (
-                <button className="btn btn-sec" type="button" onClick={limpiarForm}>
-                  Cancelar
-                </button>
-              )}
-            </div>
-          </form>
-        </section>
-      )}
-    </div>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => setConfirmTarget(detalleProm)}
+              >
+                {detalleProm.activo === 1 ? "Desactivar" : "Activar"}
+              </button>
+            </>
+          )
+        }
+      />
+
+      <ModalConfirmacion
+        abierto={Boolean(confirmTarget)}
+        titulo={
+          confirmTarget?.activo === 1 ? "Confirmar desactivación" : "Confirmar activación"
+        }
+        detalleRegistro={
+          confirmTarget
+            ? `${confirmTarget.codigo_promotor} — ${confirmTarget.nombre}`
+            : null
+        }
+        descripcion={
+          confirmTarget?.activo === 1
+            ? "El promotor quedará inactivo y no podrá recibir nuevos pedidos ni iniciar sesión si está asociado a un usuario."
+            : "El promotor volverá a estar activo para operar."
+        }
+        textoConfirmar={confirmTarget?.activo === 1 ? "Desactivar" : "Activar"}
+        peligroso={confirmTarget?.activo === 1}
+        procesando={procesandoConfirm}
+        onCancelar={() => setConfirmTarget(null)}
+        onConfirmar={ejecutarCambioEstado}
+      />
+    </section>
   );
 }
 
@@ -1068,11 +1579,17 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
   const [promotores, setPromotores] = useState([]);
   const [busqueda, setBusqueda] = useState("");
   const [rolFiltro, setRolFiltro] = useState("");
+  const [activoFiltro, setActivoFiltro] = useState("");
+  const [pagina, setPagina] = useState(1);
   const [cargando, setCargando] = useState(false);
   const [guardando, setGuardando] = useState(false);
-  const [error, setError] = useState("");
-  const [aviso, setAviso] = useState("");
+  const [errorLista, setErrorLista] = useState("");
+  const [avisoGlobal, setAvisoGlobal] = useState("");
+
+  // Modal Crear/Editar
+  const [modalFormAbierto, setModalFormAbierto] = useState(false);
   const [editandoId, setEditandoId] = useState(null);
+  const [errorForm, setErrorForm] = useState("");
   const [nombre, setNombre] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -1080,15 +1597,24 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
   const [promotorId, setPromotorId] = useState("");
   const [correoElectronico, setCorreoElectronico] = useState("");
   const [telefonoCelular, setTelefonoCelular] = useState("");
-  const [passwordCambioId, setPasswordCambioId] = useState(null);
+
+  // Modal Contraseña
+  const [usuarioPassword, setUsuarioPassword] = useState(null);
   const [nuevaPassword, setNuevaPassword] = useState("");
+  const [errorPassword, setErrorPassword] = useState("");
+
+  // Modal Detalle y Confirmación
+  const [detalleUsuario, setDetalleUsuario] = useState(null);
+  const [confirmTarget, setConfirmTarget] = useState(null);
+  const [procesandoConfirm, setProcesandoConfirm] = useState(false);
 
   async function cargar() {
     setCargando(true);
-    setError("");
+    setErrorLista("");
     try {
       const params = new URLSearchParams();
       if (rolFiltro) params.set("rol", rolFiltro);
+      if (activoFiltro !== "") params.set("activo", activoFiltro);
       const q = params.toString();
       const [resUsr, resProm] = await Promise.all([
         solicitarApi(`/api/usuarios${q ? `?${q}` : ""}`),
@@ -1098,17 +1624,35 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
       setPromotores(resProm.promotores ?? []);
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
-      else setError(err.message);
+      else setErrorLista(err.message);
     } finally {
       setCargando(false);
     }
   }
 
   useEffect(() => {
+    setPagina(1);
     cargar();
-  }, [rolFiltro]);
+  }, [rolFiltro, activoFiltro]);
 
-  function limpiarForm() {
+  const usuariosFiltrados = useMemo(() => {
+    if (!busqueda.trim()) return usuarios;
+    const q = busqueda.trim().toLowerCase();
+    return usuarios.filter(
+      (u) =>
+        u.nombre.toLowerCase().includes(q) ||
+        (u.username ?? "").toLowerCase().includes(q) ||
+        (u.promotor_codigo ?? "").toLowerCase().includes(q) ||
+        (u.correo_electronico ?? "").toLowerCase().includes(q)
+    );
+  }, [usuarios, busqueda]);
+
+  const paginado = useMemo(
+    () => paginarLocal(usuariosFiltrados, pagina),
+    [usuariosFiltrados, pagina]
+  );
+
+  function abrirNuevo() {
     setEditandoId(null);
     setNombre("");
     setUsername("");
@@ -1117,27 +1661,42 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
     setPromotorId("");
     setCorreoElectronico("");
     setTelefonoCelular("");
+    setErrorForm("");
+    setModalFormAbierto(true);
+  }
+
+  function abrirEditar(u) {
+    setDetalleUsuario(null);
+    setEditandoId(u.usuario_id);
+    setNombre(u.nombre);
+    setUsername(u.username ?? "");
+    setPassword("");
+    setRol(u.rol);
+    setPromotorId(u.promotor_id ? String(u.promotor_id) : "");
+    setCorreoElectronico(u.correo_electronico ?? "");
+    setTelefonoCelular(u.telefono_celular ?? "");
+    setErrorForm("");
+    setModalFormAbierto(true);
   }
 
   async function guardarUsuario(e) {
     e.preventDefault();
-    setError("");
-    setAviso("");
+    setErrorForm("");
 
     if (!nombre.trim()) {
-      setError("El nombre es obligatorio.");
+      setErrorForm("El nombre es obligatorio.");
       return;
     }
     if (rol === "PROMOTOR" && !promotorId) {
-      setError("Un usuario con rol PROMOTOR debe asociarse a un promotor.");
+      setErrorForm("Un usuario con rol PROMOTOR debe asociarse a un promotor.");
       return;
     }
     if (!esCorreoElectronicoValido(correoElectronico)) {
-      setError("El correo electrónico no tiene un formato válido.");
+      setErrorForm("El correo electrónico no tiene un formato válido.");
       return;
     }
     if (!esTelefonoCelularValido(telefonoCelular)) {
-      setError(
+      setErrorForm(
         "El teléfono celular debe contener entre 7 y 15 dígitos (opcionalmente precedido por +)."
       );
       return;
@@ -1159,10 +1718,10 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
             telefono_celular: telefonoNormalizado,
           },
         });
-        setAviso("Usuario actualizado correctamente.");
+        setAvisoGlobal("Usuario actualizado correctamente.");
       } else {
         if (username.trim().length < 3 || password.length < 8) {
-          setError("Usuario mínimo 3 caracteres y contraseña mínimo 8 caracteres.");
+          setErrorForm("Usuario mínimo 3 caracteres y contraseña mínimo 8 caracteres.");
           setGuardando(false);
           return;
         }
@@ -1178,342 +1737,464 @@ export function UsuariosVista({ usuarioActual, onSesionExpirada }) {
             telefono_celular: telefonoNormalizado,
           },
         });
-        setAviso("Usuario creado correctamente.");
+        setAvisoGlobal("Usuario creado correctamente.");
       }
-      limpiarForm();
+      setModalFormAbierto(false);
       await cargar();
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
-      else setError(err.message);
+      else setErrorForm(err.message);
     } finally {
       setGuardando(false);
     }
   }
 
-  async function cambiarEstadoUsuario(u) {
-    if (u.activo === 1) {
-      if (
-        !window.confirm(
-          `¿Deseas desactivar al usuario ${u.username}? Se revocarán sus sesiones activas.`
-        )
-      ) {
-        return;
-      }
-      try {
-        await solicitarApi(`/api/usuarios/${u.usuario_id}/desactivar`, {
-          method: "POST",
-          body: {},
-        });
-        setAviso(`Usuario ${u.username} desactivado.`);
-        await cargar();
-      } catch (err) {
-        if (err.status === 401) onSesionExpirada();
-        else setError(err.message);
-      }
-    } else {
-      try {
-        await solicitarApi(`/api/usuarios/${u.usuario_id}`, {
-          method: "PATCH",
-          body: { activo: 1 },
-        });
-        setAviso(`Usuario ${u.username} activado.`);
-        await cargar();
-      } catch (err) {
-        if (err.status === 401) onSesionExpirada();
-        else setError(err.message);
-      }
-    }
-  }
-
   async function guardarNuevaPassword(e) {
     e.preventDefault();
-    setError("");
-    setAviso("");
+    setErrorPassword("");
     if (nuevaPassword.length < 8) {
-      setError("La nueva contraseña debe tener al menos 8 caracteres.");
+      setErrorPassword("La nueva contraseña debe tener al menos 8 caracteres.");
       return;
     }
+    setGuardando(true);
     try {
-      await solicitarApi(`/api/usuarios/${passwordCambioId}/password`, {
+      await solicitarApi(`/api/usuarios/${usuarioPassword.usuario_id}/password`, {
         method: "PATCH",
         body: { password: nuevaPassword },
       });
-      setPasswordCambioId(null);
+      setAvisoGlobal(
+        `Contraseña de ${usuarioPassword.username} actualizada y sesiones previas revocadas.`
+      );
+      setUsuarioPassword(null);
       setNuevaPassword("");
-      setAviso("Contraseña actualizada y sesiones previas revocadas.");
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
-      else setError(err.message);
+      else setErrorPassword(err.message);
+    } finally {
+      setGuardando(false);
     }
   }
 
-  const usuariosFiltrados = usuarios.filter((u) => {
-    if (!busqueda.trim()) return true;
-    const q = busqueda.trim().toLowerCase();
-    return (
-      u.nombre.toLowerCase().includes(q) ||
-      u.username.toLowerCase().includes(q) ||
-      (u.promotor_codigo ?? "").toLowerCase().includes(q)
-    );
-  });
+  async function ejecutarCambioEstado() {
+    if (!confirmTarget) return;
+    setProcesandoConfirm(true);
+    setErrorLista("");
+    try {
+      if (confirmTarget.activo === 1) {
+        await solicitarApi(`/api/usuarios/${confirmTarget.usuario_id}/desactivar`, {
+          method: "POST",
+          body: {},
+        });
+        setAvisoGlobal(`Usuario ${confirmTarget.username} desactivado.`);
+      } else {
+        await solicitarApi(`/api/usuarios/${confirmTarget.usuario_id}`, {
+          method: "PATCH",
+          body: { activo: 1 },
+        });
+        setAvisoGlobal(`Usuario ${confirmTarget.username} activado.`);
+      }
+      setConfirmTarget(null);
+      setDetalleUsuario(null);
+      await cargar();
+    } catch (err) {
+      if (err.status === 401) onSesionExpirada();
+      else setErrorLista(err.message);
+    } finally {
+      setProcesandoConfirm(false);
+    }
+  }
 
   return (
-    <div className="grid-2">
-      <section className="card">
+    <section className="card">
+      <div className="section-header">
         <h2>Usuarios del Sistema</h2>
-        <div className="row-actions" style={{ marginBottom: "0.75rem" }}>
-          <input
-            type="text"
-            placeholder="Buscar nombre, username o PRM..."
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            style={{ flex: 1, minWidth: "140px", padding: "0.4rem" }}
-          />
-          <select
-            value={rolFiltro}
-            onChange={(e) => setRolFiltro(e.target.value)}
-            style={{ padding: "0.4rem" }}
-          >
-            <option value="">Todos los roles</option>
-            {ROLES_USUARIO_PERMITIDOS.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
-        </div>
+        <button type="button" className="btn" onClick={abrirNuevo}>
+          + Nuevo usuario
+        </button>
+      </div>
 
-        {cargando ? (
-          <p className="muted">Cargando usuarios...</p>
-        ) : usuariosFiltrados.length === 0 ? (
-          <p className="muted">No hay usuarios que coincidan con la búsqueda.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Usuario</th>
-                <th>Rol</th>
-                <th>Estado</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {usuariosFiltrados.map((u) => (
-                <tr key={u.usuario_id}>
-                  <td>
-                    <strong>{u.username}</strong>
-                    <div className="muted">{u.nombre}</div>
-                    {(u.correo_electronico || u.telefono_celular) && (
-                      <div className="muted">
-                        {u.correo_electronico ?? "Sin correo"} ·{" "}
-                        {u.telefono_celular ?? "Sin celular"}
-                      </div>
-                    )}
-                  </td>
-                  <td>
-                    {u.rol}
-                    {u.promotor_codigo && (
-                      <div className="muted">{u.promotor_codigo}</div>
-                    )}
-                  </td>
-                  <td>
-                    <span className={badgeActivo(u.activo)}>
-                      {u.activo === 1 ? "Activo" : "Inactivo"}
-                    </span>
-                  </td>
-                  <td className="row-actions">
-                    <button
-                      className="btn btn-sec"
-                      type="button"
-                      onClick={() => {
-                        setEditandoId(u.usuario_id);
-                        setNombre(u.nombre);
-                        setUsername(u.username);
-                        setRol(u.rol);
-                        setPromotorId(u.promotor_id ? String(u.promotor_id) : "");
-                        setCorreoElectronico(u.correo_electronico ?? "");
-                        setTelefonoCelular(u.telefono_celular ?? "");
-                        setError("");
-                        setAviso("");
-                      }}
-                    >
-                      Editar
-                    </button>
-                    <button
-                      className="btn btn-sec"
-                      type="button"
-                      onClick={() => {
-                        setPasswordCambioId(u.usuario_id);
-                        setNuevaPassword("");
-                        setError("");
-                        setAviso("");
-                      }}
-                    >
-                      Contraseña
-                    </button>
-                    {u.usuario_id !== usuarioActual.usuario_id && (
-                      <button
-                        className="btn btn-sec"
-                        type="button"
-                        onClick={() => cambiarEstadoUsuario(u)}
-                      >
-                        {u.activo === 1 ? "Desactivar" : "Activar"}
-                      </button>
-                    )}
-                  </td>
+      {avisoGlobal && <div className="alert alert-ok">{avisoGlobal}</div>}
+
+      <div className="filter-bar">
+        <input
+          className="filter-grow"
+          type="text"
+          placeholder="Buscar por nombre, username, correo o PRM..."
+          value={busqueda}
+          onChange={(e) => {
+            setBusqueda(e.target.value);
+            setPagina(1);
+          }}
+        />
+        <select
+          value={rolFiltro}
+          onChange={(e) => setRolFiltro(e.target.value)}
+          aria-label="Filtrar por rol"
+        >
+          <option value="">Todos los roles</option>
+          {ROLES_USUARIO_PERMITIDOS.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </select>
+        <select
+          value={activoFiltro}
+          onChange={(e) => setActivoFiltro(e.target.value)}
+          aria-label="Filtrar por estado"
+        >
+          <option value="">Todos los estados</option>
+          <option value="1">Activos</option>
+          <option value="0">Inactivos</option>
+        </select>
+      </div>
+
+      <EstadoLista
+        cargando={cargando}
+        vacio={usuariosFiltrados.length === 0}
+        error={errorLista}
+        textoCargando="Cargando usuarios..."
+        textoVacio="No hay usuarios que coincidan con la búsqueda."
+      />
+
+      {!cargando && usuariosFiltrados.length > 0 && (
+        <>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Usuario</th>
+                  <th>Rol</th>
+                  <th className="col-hide-md">Contacto</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
+              </thead>
+              <tbody>
+                {paginado.items.map((u) => (
+                  <tr key={u.usuario_id}>
+                    <td>
+                      <strong>{u.username ?? "Sin acceso web"}</strong>
+                      <div className="muted">{u.nombre}</div>
+                    </td>
+                    <td>
+                      {u.rol}
+                      {u.promotor_codigo && (
+                        <div className="muted">{u.promotor_codigo}</div>
+                      )}
+                    </td>
+                    <td className="col-hide-md muted">
+                      {u.correo_electronico ?? "Sin correo"}
+                      <br />
+                      {u.telefono_celular ?? "Sin celular"}
+                    </td>
+                    <td>
+                      <BadgeEstado
+                        texto={u.activo === 1 ? "Activo" : "Inactivo"}
+                        variante={u.activo === 1 ? "ok" : "err"}
+                      />
+                    </td>
+                    <td>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sec btn-sm"
+                          onClick={() => setDetalleUsuario(u)}
+                        >
+                          Ver detalle
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sec btn-sm"
+                          onClick={() => abrirEditar(u)}
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sec btn-sm"
+                          onClick={() => {
+                            setUsuarioPassword(u);
+                            setNuevaPassword("");
+                            setErrorPassword("");
+                          }}
+                        >
+                          Contraseña
+                        </button>
+                        {u.usuario_id !== usuarioActual.usuario_id && (
+                          <button
+                            type="button"
+                            className="btn btn-sec btn-sm"
+                            onClick={() => setConfirmTarget(u)}
+                          >
+                            {u.activo === 1 ? "Desactivar" : "Activar"}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <Paginacion
+            pagina={paginado.pagina}
+            totalPaginas={paginado.totalPaginas}
+            total={paginado.total}
+            cargando={cargando}
+            onCambiarPagina={setPagina}
+          />
+        </>
+      )}
 
-      <div>
-        <section className="card">
-          <h3>{editandoId ? `Editar Usuario (${username})` : "Nuevo Usuario"}</h3>
-          {error && <div className="alert alert-err">{error}</div>}
-          {aviso && <div className="alert alert-ok">{aviso}</div>}
-          <form onSubmit={guardarUsuario}>
+      <ModalBase
+        abierto={modalFormAbierto}
+        titulo={editandoId ? `Editar Usuario (${username})` : "Nuevo Usuario"}
+        onCerrar={() => !guardando && setModalFormAbierto(false)}
+      >
+        {errorForm && <div className="alert alert-err">{errorForm}</div>}
+        <form id="form-usuario" onSubmit={guardarUsuario} className="form-grid">
+          <div className="field">
+            <label htmlFor="usr-nom">Nombre completo</label>
+            <input
+              id="usr-nom"
+              type="text"
+              value={nombre}
+              onChange={(e) => setNombre(e.target.value)}
+              disabled={guardando}
+            />
+          </div>
+          {!editandoId && (
+            <>
+              <div className="field">
+                <label htmlFor="usr-user">Nombre de usuario</label>
+                <input
+                  id="usr-user"
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  disabled={guardando}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="usr-pass">Contraseña inicial (mín. 8 caracteres)</label>
+                <input
+                  id="usr-pass"
+                  type="password"
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  disabled={guardando}
+                />
+              </div>
+            </>
+          )}
+          <div className="field">
+            <label htmlFor="usr-correo">Correo electrónico personal (opcional)</label>
+            <input
+              id="usr-correo"
+              type="email"
+              value={correoElectronico}
+              onChange={(e) => setCorreoElectronico(e.target.value)}
+              disabled={guardando}
+              placeholder="usuario@ejemplo.com"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="usr-tel">Teléfono celular personal (opcional)</label>
+            <input
+              id="usr-tel"
+              type="tel"
+              value={telefonoCelular}
+              onChange={(e) => setTelefonoCelular(e.target.value)}
+              disabled={guardando}
+              placeholder="Ej.: +58 414 1234567"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="usr-rol">Rol</label>
+            <select
+              id="usr-rol"
+              value={rol}
+              onChange={(e) => setRol(e.target.value)}
+              disabled={guardando}
+            >
+              {ROLES_USUARIO_PERMITIDOS.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+          {rol === "PROMOTOR" && (
             <div className="field">
-              <label htmlFor="usr-nom">Nombre completo</label>
-              <input
-                id="usr-nom"
-                type="text"
-                value={nombre}
-                onChange={(e) => setNombre(e.target.value)}
-                disabled={guardando}
-              />
-            </div>
-            {!editandoId && (
-              <>
-                <div className="field">
-                  <label htmlFor="usr-user">Nombre de usuario</label>
-                  <input
-                    id="usr-user"
-                    type="text"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    disabled={guardando}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="usr-pass">Contraseña inicial (mín. 8 caracteres)</label>
-                  <input
-                    id="usr-pass"
-                    type="password"
-                    autoComplete="new-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    disabled={guardando}
-                  />
-                </div>
-              </>
-            )}
-            <div className="field">
-              <label htmlFor="usr-correo">Correo electrónico personal (opcional)</label>
-              <input
-                id="usr-correo"
-                type="email"
-                value={correoElectronico}
-                onChange={(e) => setCorreoElectronico(e.target.value)}
-                disabled={guardando}
-                placeholder="usuario@ejemplo.com"
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="usr-tel">Teléfono celular personal (opcional)</label>
-              <input
-                id="usr-tel"
-                type="tel"
-                value={telefonoCelular}
-                onChange={(e) => setTelefonoCelular(e.target.value)}
-                disabled={guardando}
-                placeholder="Ej.: +58 414 1234567"
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="usr-rol">Rol</label>
+              <label htmlFor="usr-prm">Promotor asociado</label>
               <select
-                id="usr-rol"
-                value={rol}
-                onChange={(e) => setRol(e.target.value)}
+                id="usr-prm"
+                value={promotorId}
+                onChange={(e) => setPromotorId(e.target.value)}
                 disabled={guardando}
               >
-                {ROLES_USUARIO_PERMITIDOS.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
+                <option value="">-- Selecciona promotor --</option>
+                {promotores.map((p) => (
+                  <option key={p.promotor_id} value={p.promotor_id}>
+                    {p.codigo_promotor} — {p.nombre}
                   </option>
                 ))}
               </select>
             </div>
-            {rol === "PROMOTOR" && (
-              <div className="field">
-                <label htmlFor="usr-prm">Promotor asociado</label>
-                <select
-                  id="usr-prm"
-                  value={promotorId}
-                  onChange={(e) => setPromotorId(e.target.value)}
-                  disabled={guardando}
-                >
-                  <option value="">-- Selecciona promotor --</option>
-                  {promotores.map((p) => (
-                    <option key={p.promotor_id} value={p.promotor_id}>
-                      {p.codigo_promotor} — {p.nombre}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <div className="row-actions">
-              <button className="btn" type="submit" disabled={guardando}>
-                {guardando
-                  ? "Guardando..."
-                  : editandoId
-                    ? "Guardar cambios"
-                    : "Crear usuario"}
+          )}
+        </form>
+        <div className="row-actions" style={{ justifyContent: "flex-end", marginTop: "1rem" }}>
+          <button
+            type="button"
+            className="btn btn-sec"
+            disabled={guardando}
+            onClick={() => setModalFormAbierto(false)}
+          >
+            Cancelar
+          </button>
+          <button type="submit" form="form-usuario" className="btn" disabled={guardando}>
+            {guardando ? "Guardando..." : editandoId ? "Guardar cambios" : "Crear usuario"}
+          </button>
+        </div>
+      </ModalBase>
+
+      <ModalBase
+        abierto={Boolean(usuarioPassword)}
+        titulo={
+          usuarioPassword ? `Actualizar Contraseña (${usuarioPassword.username})` : ""
+        }
+        onCerrar={() => !guardando && setUsuarioPassword(null)}
+        ancho="460px"
+      >
+        {errorPassword && <div className="alert alert-err">{errorPassword}</div>}
+        <form id="form-password" onSubmit={guardarNuevaPassword}>
+          <div className="field">
+            <label htmlFor="usr-new-pass">Nueva contraseña (mín. 8 caracteres)</label>
+            <input
+              id="usr-new-pass"
+              type="password"
+              autoComplete="new-password"
+              value={nuevaPassword}
+              onChange={(e) => setNuevaPassword(e.target.value)}
+              disabled={guardando}
+            />
+          </div>
+        </form>
+        <div className="row-actions" style={{ justifyContent: "flex-end", marginTop: "1rem" }}>
+          <button
+            type="button"
+            className="btn btn-sec"
+            disabled={guardando}
+            onClick={() => setUsuarioPassword(null)}
+          >
+            Cancelar
+          </button>
+          <button type="submit" form="form-password" className="btn" disabled={guardando}>
+            {guardando ? "Actualizando..." : "Actualizar contraseña"}
+          </button>
+        </div>
+      </ModalBase>
+
+      <ModalDetalle
+        abierto={Boolean(detalleUsuario)}
+        titulo={detalleUsuario ? `Usuario ${detalleUsuario.username ?? detalleUsuario.nombre}` : ""}
+        onCerrar={() => setDetalleUsuario(null)}
+        secciones={
+          detalleUsuario
+            ? [
+                {
+                  titulo: "Cuenta y permisos",
+                  campos: [
+                    { etiqueta: "ID", valor: detalleUsuario.usuario_id },
+                    { etiqueta: "Nombre", valor: detalleUsuario.nombre },
+                    { etiqueta: "Username", valor: detalleUsuario.username },
+                    { etiqueta: "Rol", valor: detalleUsuario.rol },
+                    {
+                      etiqueta: "Promotor asociado",
+                      valor: detalleUsuario.promotor_codigo,
+                    },
+                    {
+                      etiqueta: "Estado",
+                      valor: detalleUsuario.activo === 1 ? "Activo" : "Inactivo",
+                    },
+                  ],
+                },
+                {
+                  titulo: "Contacto personal",
+                  campos: [
+                    {
+                      etiqueta: "Correo electrónico",
+                      valor: detalleUsuario.correo_electronico,
+                    },
+                    {
+                      etiqueta: "Teléfono celular",
+                      valor: detalleUsuario.telefono_celular,
+                    },
+                  ],
+                },
+              ]
+            : []
+        }
+        acciones={
+          detalleUsuario && (
+            <>
+              <button
+                type="button"
+                className="btn btn-sec"
+                onClick={() => abrirEditar(detalleUsuario)}
+              >
+                Editar
               </button>
-              {editandoId && (
-                <button className="btn btn-sec" type="button" onClick={limpiarForm}>
-                  Cancelar
+              <button
+                type="button"
+                className="btn btn-sec"
+                onClick={() => {
+                  const u = detalleUsuario;
+                  setDetalleUsuario(null);
+                  setUsuarioPassword(u);
+                  setNuevaPassword("");
+                  setErrorPassword("");
+                }}
+              >
+                Contraseña
+              </button>
+              {detalleUsuario.usuario_id !== usuarioActual.usuario_id && (
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={() => setConfirmTarget(detalleUsuario)}
+                >
+                  {detalleUsuario.activo === 1 ? "Desactivar" : "Activar"}
                 </button>
               )}
-            </div>
-          </form>
-        </section>
+            </>
+          )
+        }
+      />
 
-        {passwordCambioId && (
-          <section className="card">
-            <h4>Actualizar Contraseña (Usuario #{passwordCambioId})</h4>
-            <form onSubmit={guardarNuevaPassword}>
-              <div className="field">
-                <label htmlFor="usr-new-pass">Nueva contraseña (mín. 8 caracteres)</label>
-                <input
-                  id="usr-new-pass"
-                  type="password"
-                  autoComplete="new-password"
-                  value={nuevaPassword}
-                  onChange={(e) => setNuevaPassword(e.target.value)}
-                />
-              </div>
-              <div className="row-actions">
-                <button className="btn" type="submit">
-                  Actualizar contraseña
-                </button>
-                <button
-                  className="btn btn-sec"
-                  type="button"
-                  onClick={() => {
-                    setPasswordCambioId(null);
-                    setNuevaPassword("");
-                  }}
-                >
-                  Cancelar
-                </button>
-              </div>
-            </form>
-          </section>
-        )}
-      </div>
-    </div>
+      <ModalConfirmacion
+        abierto={Boolean(confirmTarget)}
+        titulo={
+          confirmTarget?.activo === 1 ? "Confirmar desactivación" : "Confirmar activación"
+        }
+        detalleRegistro={
+          confirmTarget
+            ? `${confirmTarget.username ?? confirmTarget.nombre} (${confirmTarget.rol})`
+            : null
+        }
+        descripcion={
+          confirmTarget?.activo === 1
+            ? "El usuario no podrá iniciar sesión y todas sus sesiones activas serán revocadas inmediatamente."
+            : "El usuario podrá volver a iniciar sesión en el sistema."
+        }
+        textoConfirmar={confirmTarget?.activo === 1 ? "Desactivar" : "Activar"}
+        peligroso={confirmTarget?.activo === 1}
+        procesando={procesandoConfirm}
+        onCancelar={() => setConfirmTarget(null)}
+        onConfirmar={ejecutarCambioEstado}
+      />
+    </section>
   );
 }

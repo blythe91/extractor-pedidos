@@ -22,6 +22,15 @@ function sanitizarUsuario(usuario) {
   };
 }
 
+function sanitizarUsuarioAdmin(usuario) {
+  return {
+    ...sanitizarUsuario(usuario),
+    correo_electronico: usuario.correo_electronico ?? null,
+    telefono_celular: usuario.telefono_celular ?? null,
+    actualizado_en: usuario.actualizado_en ?? null,
+  };
+}
+
 /**
  * Servicio de autenticación y administración segura de usuarios con revocación de sesiones.
  */
@@ -106,7 +115,7 @@ export function crearServicioAutenticacion(
         fecha_hora: ahoraIso,
       });
 
-      return sanitizarUsuario(actualizado);
+      return sanitizarUsuarioAdmin(actualizado);
     });
   }
 
@@ -149,7 +158,7 @@ export function crearServicioAutenticacion(
         fecha_hora: ahoraIso,
       });
 
-      return sanitizarUsuario(actualizado);
+      return sanitizarUsuarioAdmin(actualizado);
     });
   }
 

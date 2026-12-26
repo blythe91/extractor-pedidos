@@ -1,22 +1,28 @@
-import { useEffect, useState } from "react";
-import { ErrorApi, generarClaveIdempotencia, solicitarApi } from "./api.js";
+import { Fragment, useEffect, useState } from "react";
+import { generarClaveIdempotencia, solicitarApi } from "./api.js";
 import {
   ClientesVista,
   ProductosVista,
   PromotoresVista,
   UsuariosVista,
 } from "./components/AdminModulos.jsx";
+import {
+  BadgeEstado,
+  EstadoLista,
+  ModalDetalle,
+  Paginacion,
+} from "./components/UiComunes.jsx";
 
-function badgeEstadoExtraccion(estado) {
-  if (estado === "EXITOSA") return "badge badge-ok";
-  if (estado === "SIN_PEDIDO") return "badge badge-warn";
-  return "badge badge-err";
+function varianteExtraccion(estado) {
+  if (estado === "EXITOSA") return "ok";
+  if (estado === "SIN_PEDIDO") return "warn";
+  return "err";
 }
 
-function badgeEstadoPedido(estado) {
-  if (estado === "PENDIENTE_REVISION") return "badge badge-warn";
-  if (estado === "CANCELADO") return "badge badge-err";
-  return "badge badge-ok";
+function variantePedido(estado) {
+  if (estado === "PENDIENTE_REVISION") return "warn";
+  if (estado === "CANCELADO") return "err";
+  return "ok";
 }
 
 function LoginVista({ onLogin, sesionExpirada }) {
@@ -108,10 +114,10 @@ function RecepcionVista({ usuario, onSesionExpirada, onVerMensaje }) {
   useEffect(() => {
     if (esPromotor) return;
     let activo = true;
-    solicitarApi("/api/promotores")
+    solicitarApi("/api/promotores?activo=1")
       .then((res) => {
         if (!activo) return;
-        const activos = (res.promotores ?? []).filter((p) => p.activo === 1);
+        const activos = res.promotores ?? [];
         setPromotores(activos);
         if (activos.length > 0 && !promotorCodigo) {
           setPromotorCodigo(activos[0].codigo_promotor);
@@ -253,7 +259,9 @@ function RecepcionVista({ usuario, onSesionExpirada, onVerMensaje }) {
             <button className="btn" type="submit" disabled={enviando}>
               {enviando ? "Procesando extracción..." : "Enviar y extraer"}
             </button>
-            <span className="muted">Clave idempotencia: {claveIdempotencia.slice(0, 12)}...</span>
+            <span className="muted">
+              Clave idempotencia: {claveIdempotencia.slice(0, 12)}...
+            </span>
           </div>
         </form>
       </section>
@@ -276,9 +284,10 @@ function RecepcionVista({ usuario, onSesionExpirada, onVerMensaje }) {
             <p>
               <strong>Mensaje #{respuesta.mensaje.mensaje_id}</strong> · Promotor:{" "}
               <code>{respuesta.mensaje.codigo_promotor}</code> · Estado:{" "}
-              <span className={badgeEstadoExtraccion(respuesta.extraccion.estado)}>
-                {respuesta.extraccion.estado}
-              </span>
+              <BadgeEstado
+                texto={respuesta.extraccion.estado}
+                variante={varianteExtraccion(respuesta.extraccion.estado)}
+              />
             </p>
             {respuesta.extraccion.error_codigo && (
               <div className="alert alert-err">
@@ -305,23 +314,14 @@ function RecepcionVista({ usuario, onSesionExpirada, onVerMensaje }) {
                   Pedidos detectados: {respuesta.extraccion.resultado.pedidos.length}
                 </p>
                 {respuesta.extraccion.resultado.pedidos.map((p, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      border: "1px solid var(--border)",
-                      borderRadius: "6px",
-                      padding: "0.6rem",
-                      marginBottom: "0.6rem",
-                    }}
-                  >
+                  <div key={idx} className="ext-card" style={{ marginBottom: "0.6rem" }}>
                     <strong>Pedido #{idx + 1}</strong> · Cliente:{" "}
                     {p.cliente ?? <em>Sin identificar</em>} · Entrega:{" "}
                     {p.fecha_entrega ?? <em>Sin fecha</em>}{" "}
-                    {p.requiere_revision ? (
-                      <span className="badge badge-warn">Requiere revisión</span>
-                    ) : (
-                      <span className="badge badge-ok">Completo</span>
-                    )}
+                    <BadgeEstado
+                      texto={p.requiere_revision ? "Requiere revisión" : "Completo"}
+                      variante={p.requiere_revision ? "warn" : "ok"}
+                    />
                     <ul>
                       {p.items.map((it, j) => (
                         <li key={j}>
@@ -355,17 +355,26 @@ function MensajesVista({
   onSesionExpirada,
   onPedidoCreado,
 }) {
+  const esPromotor = usuario.rol === "PROMOTOR";
   const puedeGestionar =
     usuario.rol === "ADMINISTRADOR" || usuario.rol === "OPERADOR_OPERACIONES";
+
   const [mensajes, setMensajes] = useState([]);
+  const [promotores, setPromotores] = useState([]);
   const [paginacion, setPaginacion] = useState({ pagina: 1, total_paginas: 1, total: 0 });
   const [busqueda, setBusqueda] = useState("");
   const [estadoFiltro, setEstadoFiltro] = useState("");
+  const [canalFiltro, setCanalFiltro] = useState("");
+  const [promotorFiltro, setPromotorFiltro] = useState("");
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState("");
-  const [detalle, setDetalle] = useState(null);
-  const [accionEnCurso, setAccionEnCurso] = useState("");
   const [aviso, setAviso] = useState("");
+
+  // Fila expandida en acordeón (una a la vez)
+  const [expandidoId, setExpandidoId] = useState(null);
+  const [detalleCargado, setDetalleCargado] = useState(null);
+  const [cargandoDetalle, setCargandoDetalle] = useState(false);
+  const [accionEnCurso, setAccionEnCurso] = useState("");
 
   async function cargarListado(pagina = 1) {
     setCargando(true);
@@ -374,6 +383,8 @@ function MensajesVista({
       const params = new URLSearchParams({ pagina: String(pagina), limite: "10" });
       if (busqueda.trim()) params.set("busqueda", busqueda.trim());
       if (estadoFiltro) params.set("estado_extraccion", estadoFiltro);
+      if (canalFiltro) params.set("canal", canalFiltro);
+      if (!esPromotor && promotorFiltro) params.set("promotor_id", promotorFiltro);
       const res = await solicitarApi(`/api/mensajes?${params.toString()}`);
       setMensajes(res.mensajes ?? []);
       setPaginacion(res.paginacion ?? { pagina: 1, total_paginas: 1, total: 0 });
@@ -386,20 +397,33 @@ function MensajesVista({
   }
 
   async function cargarDetalle(id) {
+    setCargandoDetalle(true);
     setError("");
-    setAviso("");
     try {
       const res = await solicitarApi(`/api/mensajes/${id}`);
-      setDetalle(res);
+      setDetalleCargado(res);
+      setExpandidoId(id);
     } catch (err) {
       if (err.status === 401) onSesionExpirada();
       else setError(err.message);
+    } finally {
+      setCargandoDetalle(false);
     }
   }
 
   useEffect(() => {
+    if (!esPromotor) {
+      solicitarApi("/api/promotores")
+        .then((res) => setPromotores(res.promotores ?? []))
+        .catch(() => {});
+    }
+  }, [esPromotor]);
+
+  useEffect(() => {
+    setExpandidoId(null);
+    setDetalleCargado(null);
     cargarListado(1);
-  }, []);
+  }, [estadoFiltro, canalFiltro, promotorFiltro]);
 
   useEffect(() => {
     if (mensajeInicialId) {
@@ -408,8 +432,18 @@ function MensajesVista({
     }
   }, [mensajeInicialId]);
 
+  function toggleFila(id) {
+    if (expandidoId === id) {
+      setExpandidoId(null);
+      setDetalleCargado(null);
+      return;
+    }
+    setAviso("");
+    cargarDetalle(id);
+  }
+
   async function reprocesar(mensajeId) {
-    setAccionEnCurso("reprocesar");
+    setAccionEnCurso(`rep-${mensajeId}`);
     setError("");
     setAviso("");
     try {
@@ -417,7 +451,7 @@ function MensajesVista({
         method: "POST",
         body: {},
       });
-      setAviso("Se generó una nueva extracción para el mensaje.");
+      setAviso(`Se generó una nueva extracción para el mensaje #${mensajeId}.`);
       await cargarDetalle(mensajeId);
       await cargarListado(paginacion.pagina);
     } catch (err) {
@@ -449,7 +483,7 @@ function MensajesVista({
   }
 
   async function crearPedidos(mensajeId) {
-    setAccionEnCurso("crear-pedidos");
+    setAccionEnCurso(`ped-${mensajeId}`);
     setError("");
     setAviso("");
     try {
@@ -474,235 +508,363 @@ function MensajesVista({
   }
 
   return (
-    <div className="grid-2">
-      <section className="card">
-        <h2>Mensajes y Extracciones</h2>
-        <div className="row-actions" style={{ marginBottom: "0.75rem" }}>
-          <input
-            type="text"
-            placeholder="Buscar texto o promotor..."
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            style={{ flex: 1, minWidth: "140px", padding: "0.4rem" }}
-          />
+    <section className="card">
+      <div className="section-header">
+        <h2>Mensajes Recibidos y Extracciones</h2>
+        <span className="muted">Haz clic en una fila para desplegar el mensaje y sus extracciones</span>
+      </div>
+
+      {aviso && <div className="alert alert-ok">{aviso}</div>}
+
+      <form
+        className="filter-bar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setExpandidoId(null);
+          setDetalleCargado(null);
+          cargarListado(1);
+        }}
+      >
+        <input
+          className="filter-grow"
+          type="text"
+          placeholder="Buscar texto o promotor..."
+          value={busqueda}
+          onChange={(e) => setBusqueda(e.target.value)}
+        />
+        {!esPromotor && (
           <select
-            value={estadoFiltro}
-            onChange={(e) => setEstadoFiltro(e.target.value)}
-            style={{ padding: "0.4rem" }}
+            value={promotorFiltro}
+            onChange={(e) => setPromotorFiltro(e.target.value)}
+            aria-label="Filtrar por promotor"
           >
-            <option value="">Todos los estados</option>
-            <option value="EXITOSA">Con extracción EXITOSA</option>
-            <option value="SIN_PEDIDO">SIN_PEDIDO</option>
-            <option value="ERROR">ERROR</option>
-            <option value="SIN_SELECCION">Sin selección vigente</option>
+            <option value="">Todos los promotores</option>
+            {promotores.map((p) => (
+              <option key={p.promotor_id} value={p.promotor_id}>
+                {p.codigo_promotor} — {p.nombre}
+              </option>
+            ))}
           </select>
-          <button
-            className="btn btn-sec"
-            type="button"
-            onClick={() => cargarListado(1)}
-            disabled={cargando}
-          >
-            Filtrar
-          </button>
-        </div>
+        )}
+        <select
+          value={canalFiltro}
+          onChange={(e) => setCanalFiltro(e.target.value)}
+          aria-label="Filtrar por canal"
+        >
+          <option value="">Todos los canales</option>
+          <option value="SPA">SPA</option>
+          <option value="WHATSAPP">WHATSAPP</option>
+          <option value="TELEGRAM">TELEGRAM</option>
+        </select>
+        <select
+          value={estadoFiltro}
+          onChange={(e) => setEstadoFiltro(e.target.value)}
+          aria-label="Filtrar por estado"
+        >
+          <option value="">Todos los estados</option>
+          <option value="EXITOSA">Con extracción EXITOSA</option>
+          <option value="SIN_PEDIDO">SIN_PEDIDO</option>
+          <option value="ERROR">ERROR</option>
+          <option value="SIN_SELECCION">Sin selección vigente</option>
+        </select>
+        <button className="btn btn-sec" type="submit" disabled={cargando}>
+          Filtrar
+        </button>
+      </form>
 
-        {error && <div className="alert alert-err">{error}</div>}
-        {aviso && <div className="alert alert-ok">{aviso}</div>}
+      <EstadoLista
+        cargando={cargando}
+        vacio={mensajes.length === 0}
+        error={error}
+        textoCargando="Cargando mensajes..."
+        textoVacio="No hay mensajes registrados con estos filtros."
+      />
 
-        {cargando ? (
-          <p className="muted">Cargando mensajes...</p>
-        ) : mensajes.length === 0 ? (
-          <p className="muted">No hay mensajes registrados con estos filtros.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Promotor</th>
-                <th>Mensaje</th>
-                <th>Estado</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {mensajes.map((m) => (
-                <tr key={m.mensaje_id}>
-                  <td>#{m.mensaje_id}</td>
-                  <td>
-                    <code>{m.codigo_promotor}</code>
-                  </td>
-                  <td>
-                    {m.texto_original.slice(0, 70)}
-                    {m.texto_original.length > 70 ? "..." : ""}
-                  </td>
-                  <td>
-                    {m.ultima_extraccion_estado ? (
-                      <span className={badgeEstadoExtraccion(m.ultima_extraccion_estado)}>
-                        {m.ultima_extraccion_estado}
-                      </span>
-                    ) : (
-                      <span className="muted">Sin extracción</span>
-                    )}
-                    {m.extraccion_seleccionada_id && (
-                      <div className="muted">
-                        Vigente: #{m.extraccion_seleccionada_id}
-                      </div>
-                    )}
-                  </td>
-                  <td>
-                    <button
-                      className="btn btn-sec"
-                      type="button"
-                      onClick={() => cargarDetalle(m.mensaje_id)}
-                    >
-                      Abrir
-                    </button>
-                  </td>
+      {!cargando && mensajes.length > 0 && (
+        <>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th></th>
+                  <th>ID</th>
+                  <th className="col-hide-md">Fecha recepción</th>
+                  <th>Promotor</th>
+                  <th className="col-hide-sm">Canal</th>
+                  <th>Último estado</th>
+                  <th className="col-hide-sm">Vigente</th>
+                  <th>Acciones</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+              </thead>
+              <tbody>
+                {mensajes.map((m) => {
+                  const abierto = expandidoId === m.mensaje_id;
+                  const detalle =
+                    abierto && detalleCargado?.mensaje?.mensaje_id === m.mensaje_id
+                      ? detalleCargado
+                      : null;
 
-        <div className="pagination">
-          <span className="muted">
-            Página {paginacion.pagina} de {paginacion.total_paginas} ({paginacion.total} total)
-          </span>
-          <div className="row-actions">
-            <button
-              className="btn btn-sec"
-              type="button"
-              disabled={paginacion.pagina <= 1 || cargando}
-              onClick={() => cargarListado(paginacion.pagina - 1)}
-            >
-              Anterior
-            </button>
-            <button
-              className="btn btn-sec"
-              type="button"
-              disabled={paginacion.pagina >= paginacion.total_paginas || cargando}
-              onClick={() => cargarListado(paginacion.pagina + 1)}
-            >
-              Siguiente
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section className="card">
-        <h3>Detalle del Mensaje</h3>
-        {!detalle ? (
-          <p className="muted">Selecciona un mensaje del listado para ver sus extracciones.</p>
-        ) : (
-          <div>
-            <p>
-              <strong>Mensaje #{detalle.mensaje.mensaje_id}</strong> · Promotor:{" "}
-              <code>{detalle.mensaje.codigo_promotor}</code> · Ref. temporal:{" "}
-              <code>{detalle.mensaje.referencia_temporal}</code>
-            </p>
-            <pre
-              style={{
-                background: "#f7f9f7",
-                padding: "0.65rem",
-                borderRadius: "6px",
-                whiteSpace: "pre-wrap",
-                fontSize: "0.85rem",
-              }}
-            >
-              {detalle.mensaje.texto_original}
-            </pre>
-
-            <div className="row-actions" style={{ marginBottom: "0.85rem" }}>
-              <button
-                className="btn btn-sec"
-                type="button"
-                disabled={accionEnCurso !== ""}
-                onClick={() => reprocesar(detalle.mensaje.mensaje_id)}
-              >
-                {accionEnCurso === "reprocesar"
-                  ? "Reprocesando..."
-                  : "Reprocesar extracción"}
-              </button>
-              {puedeGestionar && detalle.mensaje.extraccion_seleccionada_id && (
-                <button
-                  className="btn"
-                  type="button"
-                  disabled={accionEnCurso !== ""}
-                  onClick={() => crearPedidos(detalle.mensaje.mensaje_id)}
-                >
-                  {accionEnCurso === "crear-pedidos"
-                    ? "Creando pedidos..."
-                    : `Crear pedidos (extracción #${detalle.mensaje.extraccion_seleccionada_id})`}
-                </button>
-              )}
-            </div>
-
-            <h4>Historial de Extracciones ({detalle.extracciones.length})</h4>
-            {detalle.extracciones.map((ex) => {
-              const esVigente =
-                detalle.mensaje.extraccion_seleccionada_id === ex.extraccion_id;
-              return (
-                <div
-                  key={ex.extraccion_id}
-                  style={{
-                    border: esVigente
-                      ? "2px solid var(--primary)"
-                      : "1px solid var(--border)",
-                    borderRadius: "6px",
-                    padding: "0.65rem",
-                    marginBottom: "0.65rem",
-                  }}
-                >
-                  <div
-                    className="row-actions"
-                    style={{ justifyContent: "space-between", alignItems: "center" }}
-                  >
-                    <span>
-                      <strong>Extracción #{ex.extraccion_id}</strong>{" "}
-                      <span className={badgeEstadoExtraccion(ex.estado)}>
-                        {ex.estado}
-                      </span>{" "}
-                      {esVigente && <span className="badge badge-ok">Vigente</span>}
-                    </span>
-                    {puedeGestionar && ex.estado === "EXITOSA" && !esVigente && (
-                      <button
-                        className="btn btn-sec"
-                        type="button"
-                        disabled={accionEnCurso !== ""}
-                        onClick={() =>
-                          seleccionarExtraccion(
-                            detalle.mensaje.mensaje_id,
-                            ex.extraccion_id
-                          )
-                        }
+                  return (
+                    <Fragment key={m.mensaje_id}>
+                      <tr
+                        className="row-clickable"
+                        onClick={() => toggleFila(m.mensaje_id)}
                       >
-                        Seleccionar vigente
-                      </button>
-                    )}
-                  </div>
-                  {ex.error_codigo && (
-                    <p className="muted">Código: {ex.error_codigo}</p>
-                  )}
-                  {ex.resultado && (
-                    <pre
-                      style={{
-                        background: "#f7f9f7",
-                        padding: "0.5rem",
-                        borderRadius: "4px",
-                        overflowX: "auto",
-                        fontSize: "0.78rem",
-                      }}
-                    >
-                      {JSON.stringify(ex.resultado, null, 2)}
-                    </pre>
-                  )}
-                </div>
-              );
-            })}
+                        <td>
+                          <button
+                            type="button"
+                            className="btn btn-sec btn-sm"
+                            aria-expanded={abierto}
+                            aria-label={abierto ? "Contraer fila" : "Expandir fila"}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFila(m.mensaje_id);
+                            }}
+                          >
+                            {abierto ? "▼" : "▶"}
+                          </button>
+                        </td>
+                        <td>#{m.mensaje_id}</td>
+                        <td className="col-hide-md muted">
+                          {m.recibido_en?.slice(0, 16).replace("T", " ")}
+                        </td>
+                        <td>
+                          <code>{m.codigo_promotor}</code>
+                        </td>
+                        <td className="col-hide-sm">{m.canal}</td>
+                        <td>
+                          {m.ultima_extraccion_estado ? (
+                            <BadgeEstado
+                              texto={m.ultima_extraccion_estado}
+                              variante={varianteExtraccion(m.ultima_extraccion_estado)}
+                            />
+                          ) : (
+                            <span className="muted">Sin extracción</span>
+                          )}
+                        </td>
+                        <td className="col-hide-sm">
+                          {m.extraccion_seleccionada_id ? (
+                            <BadgeEstado
+                              texto={`#${m.extraccion_seleccionada_id}`}
+                              variante="ok"
+                            />
+                          ) : (
+                            <span className="muted">Sin selección</span>
+                          )}
+                        </td>
+                        <td>
+                          <div
+                            className="row-actions"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              className="btn btn-sec btn-sm"
+                              disabled={accionEnCurso !== ""}
+                              onClick={() => reprocesar(m.mensaje_id)}
+                            >
+                              {accionEnCurso === `rep-${m.mensaje_id}`
+                                ? "Reprocesando..."
+                                : "Reprocesar"}
+                            </button>
+                            {puedeGestionar && m.extraccion_seleccionada_id && (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={accionEnCurso !== ""}
+                                onClick={() => crearPedidos(m.mensaje_id)}
+                              >
+                                Crear pedidos
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+
+                      {abierto && (
+                        <tr className="accordion-row">
+                          <td colSpan={8}>
+                            <div className="accordion-panel">
+                              {cargandoDetalle && !detalle ? (
+                                <p className="muted">Cargando detalle de extracciones...</p>
+                              ) : detalle ? (
+                                <>
+                                  <div>
+                                    <strong>Mensaje original</strong>{" "}
+                                    <span className="muted">
+                                      (Ref. temporal: {detalle.mensaje.referencia_temporal} ·
+                                      Recibido: {detalle.mensaje.recibido_en})
+                                    </span>
+                                    <pre className="msg-pre" style={{ marginTop: "0.35rem" }}>
+                                      {detalle.mensaje.texto_original}
+                                    </pre>
+                                  </div>
+
+                                  <div>
+                                    <strong>
+                                      Extracciones ({detalle.extracciones.length})
+                                    </strong>
+                                    {detalle.extracciones.length === 0 ? (
+                                      <p className="muted">
+                                        Este mensaje aún no tiene extracciones registradas.
+                                      </p>
+                                    ) : (
+                                      <div
+                                        style={{
+                                          display: "flex",
+                                          flexDirection: "column",
+                                          gap: "0.65rem",
+                                          marginTop: "0.4rem",
+                                        }}
+                                      >
+                                        {detalle.extracciones.map((ex) => {
+                                          const esVigente =
+                                            detalle.mensaje.extraccion_seleccionada_id ===
+                                            ex.extraccion_id;
+                                          return (
+                                            <div
+                                              key={ex.extraccion_id}
+                                              className={`ext-card ${
+                                                esVigente ? "ext-card-vigente" : ""
+                                              }`}
+                                            >
+                                              <div
+                                                className="row-actions"
+                                                style={{
+                                                  justifyContent: "space-between",
+                                                  alignItems: "center",
+                                                  marginBottom: "0.4rem",
+                                                }}
+                                              >
+                                                <span>
+                                                  <strong>Extracción #{ex.extraccion_id}</strong>{" "}
+                                                  <BadgeEstado
+                                                    texto={ex.estado}
+                                                    variante={varianteExtraccion(ex.estado)}
+                                                  />{" "}
+                                                  {esVigente && (
+                                                    <BadgeEstado texto="Vigente" variante="ok" />
+                                                  )}
+                                                  <span className="muted">
+                                                    {" "}
+                                                    · {ex.modelo_ia} · {ex.creada_en}
+                                                  </span>
+                                                </span>
+                                                {puedeGestionar &&
+                                                  ex.estado === "EXITOSA" &&
+                                                  !esVigente && (
+                                                    <button
+                                                      type="button"
+                                                      className="btn btn-sec btn-sm"
+                                                      disabled={accionEnCurso !== ""}
+                                                      onClick={() =>
+                                                        seleccionarExtraccion(
+                                                          detalle.mensaje.mensaje_id,
+                                                          ex.extraccion_id
+                                                        )
+                                                      }
+                                                    >
+                                                      Seleccionar vigente
+                                                    </button>
+                                                  )}
+                                              </div>
+
+                                              {ex.error_codigo && (
+                                                <div className="alert alert-err">
+                                                  Código de resultado:{" "}
+                                                  <strong>{ex.error_codigo}</strong>
+                                                </div>
+                                              )}
+
+                                              {ex.resultado?.pedidos && (
+                                                <div
+                                                  style={{
+                                                    display: "flex",
+                                                    flexDirection: "column",
+                                                    gap: "0.5rem",
+                                                  }}
+                                                >
+                                                  {ex.resultado.pedidos.map((ped, idx) => (
+                                                    <div
+                                                      key={idx}
+                                                      style={{
+                                                        borderTop: "1px solid var(--border)",
+                                                        paddingTop: "0.45rem",
+                                                      }}
+                                                    >
+                                                      <strong>Pedido #{idx + 1}</strong> · Cliente:{" "}
+                                                      {ped.cliente ?? <em>Sin identificar</em>} ·
+                                                      Entrega:{" "}
+                                                      {ped.fecha_entrega ?? <em>Sin fecha</em>}{" "}
+                                                      <BadgeEstado
+                                                        texto={
+                                                          ped.requiere_revision
+                                                            ? "Requiere revisión"
+                                                            : "Completo"
+                                                        }
+                                                        variante={
+                                                          ped.requiere_revision ? "warn" : "ok"
+                                                        }
+                                                      />
+                                                      <ul>
+                                                        {ped.items.map((it, j) => (
+                                                          <li key={j}>
+                                                            {it.cantidad ?? "?"}{" "}
+                                                            {it.unidad ?? "sin unidad"} de{" "}
+                                                            {it.producto ?? "sin producto"} (SKU:{" "}
+                                                            {it.sku ?? "null"})
+                                                          </li>
+                                                        ))}
+                                                      </ul>
+                                                      {ped.ambiguedades?.length > 0 && (
+                                                        <p className="muted">
+                                                          <strong>Ambigüedades:</strong>{" "}
+                                                          {ped.ambiguedades.join("; ")}
+                                                        </p>
+                                                      )}
+                                                      {ped.faltantes?.length > 0 && (
+                                                        <p className="muted">
+                                                          <strong>Faltantes:</strong>{" "}
+                                                          {ped.faltantes.join("; ")}
+                                                        </p>
+                                                      )}
+                                                    </div>
+                                                  ))}
+                                                </div>
+                                              )}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                </>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        )}
-      </section>
-    </div>
+
+          <Paginacion
+            pagina={paginacion.pagina}
+            totalPaginas={paginacion.total_paginas}
+            total={paginacion.total}
+            cargando={cargando}
+            onCambiarPagina={(nuevaPagina) => {
+              setExpandidoId(null);
+              setDetalleCargado(null);
+              cargarListado(nuevaPagina);
+            }}
+          />
+        </>
+      )}
+    </section>
   );
 }
 
@@ -746,7 +908,7 @@ function PedidosVista({ pedidoInicialId, onLimpiarPedidoInicial, onSesionExpirad
 
   useEffect(() => {
     cargarListado(1);
-  }, []);
+  }, [estadoFiltro]);
 
   useEffect(() => {
     if (pedidoInicialId) {
@@ -756,157 +918,166 @@ function PedidosVista({ pedidoInicialId, onLimpiarPedidoInicial, onSesionExpirad
   }, [pedidoInicialId]);
 
   return (
-    <div className="grid-2">
-      <section className="card">
+    <section className="card">
+      <div className="section-header">
         <h2>Pedidos</h2>
-        <div className="row-actions" style={{ marginBottom: "0.75rem" }}>
-          <input
-            type="text"
-            placeholder="Código, cliente o promotor..."
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            style={{ flex: 1, minWidth: "140px", padding: "0.4rem" }}
-          />
-          <select
-            value={estadoFiltro}
-            onChange={(e) => setEstadoFiltro(e.target.value)}
-            style={{ padding: "0.4rem" }}
-          >
-            <option value="">Todos los estados</option>
-            <option value="PENDIENTE_REVISION">PENDIENTE_REVISION</option>
-            <option value="BORRADOR">BORRADOR</option>
-            <option value="APROBADO">APROBADO</option>
-            <option value="EN_PREPARACION">EN_PREPARACION</option>
-            <option value="PARCIALMENTE_DESPACHADO">PARCIALMENTE_DESPACHADO</option>
-            <option value="DESPACHADO">DESPACHADO</option>
-            <option value="CANCELADO">CANCELADO</option>
-          </select>
-          <button
-            className="btn btn-sec"
-            type="button"
-            onClick={() => cargarListado(1)}
-            disabled={cargando}
-          >
-            Filtrar
-          </button>
-        </div>
+      </div>
 
-        {error && <div className="alert alert-err">{error}</div>}
+      <form
+        className="filter-bar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          cargarListado(1);
+        }}
+      >
+        <input
+          className="filter-grow"
+          type="text"
+          placeholder="Buscar código, cliente o promotor..."
+          value={busqueda}
+          onChange={(e) => setBusqueda(e.target.value)}
+        />
+        <select
+          value={estadoFiltro}
+          onChange={(e) => setEstadoFiltro(e.target.value)}
+          aria-label="Filtrar por estado"
+        >
+          <option value="">Todos los estados</option>
+          <option value="PENDIENTE_REVISION">PENDIENTE_REVISION</option>
+          <option value="BORRADOR">BORRADOR</option>
+          <option value="APROBADO">APROBADO</option>
+          <option value="EN_PREPARACION">EN_PREPARACION</option>
+          <option value="PARCIALMENTE_DESPACHADO">PARCIALMENTE_DESPACHADO</option>
+          <option value="DESPACHADO">DESPACHADO</option>
+          <option value="CANCELADO">CANCELADO</option>
+        </select>
+        <button className="btn btn-sec" type="submit" disabled={cargando}>
+          Filtrar
+        </button>
+      </form>
 
-        {cargando ? (
-          <p className="muted">Cargando pedidos...</p>
-        ) : pedidos.length === 0 ? (
-          <p className="muted">No hay pedidos para mostrar.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Código</th>
-                <th>Promotor</th>
-                <th>Cliente</th>
-                <th>Estado</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {pedidos.map((p) => (
-                <tr key={p.pedido_id}>
-                  <td>
-                    <code>{p.codigo_pedido}</code>
-                  </td>
-                  <td>{p.promotor_codigo}</td>
-                  <td>{p.cliente_nombre_snapshot ?? <em>Sin cliente</em>}</td>
-                  <td>
-                    <span className={badgeEstadoPedido(p.estado)}>{p.estado}</span>
-                  </td>
-                  <td>
-                    <button
-                      className="btn btn-sec"
-                      type="button"
-                      onClick={() => cargarDetalle(p.pedido_id)}
-                    >
-                      Detalle
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+      <EstadoLista
+        cargando={cargando}
+        vacio={pedidos.length === 0}
+        error={error}
+        textoCargando="Cargando pedidos..."
+        textoVacio="No hay pedidos para mostrar."
+      />
 
-        <div className="pagination">
-          <span className="muted">
-            Página {paginacion.pagina} de {paginacion.total_paginas} ({paginacion.total} total)
-          </span>
-          <div className="row-actions">
-            <button
-              className="btn btn-sec"
-              type="button"
-              disabled={paginacion.pagina <= 1 || cargando}
-              onClick={() => cargarListado(paginacion.pagina - 1)}
-            >
-              Anterior
-            </button>
-            <button
-              className="btn btn-sec"
-              type="button"
-              disabled={paginacion.pagina >= paginacion.total_paginas || cargando}
-              onClick={() => cargarListado(paginacion.pagina + 1)}
-            >
-              Siguiente
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section className="card">
-        <h3>Detalle del Pedido</h3>
-        {!detalle ? (
-          <p className="muted">Selecciona un pedido para consultar sus partidas y trazabilidad.</p>
-        ) : (
-          <div>
-            <p>
-              <strong>{detalle.pedido.codigo_pedido}</strong>{" "}
-              <span className={badgeEstadoPedido(detalle.pedido.estado)}>
-                {detalle.pedido.estado}
-              </span>
-            </p>
-            <p className="muted">
-              Promotor: <code>{detalle.pedido.promotor_codigo}</code> · Origen: Mensaje #
-              {detalle.pedido.mensaje_id ?? "histórico"} / Extracción #
-              {detalle.pedido.extraccion_id ?? "histórico"}
-            </p>
-            <p>
-              <strong>Cliente:</strong>{" "}
-              {detalle.pedido.cliente_nombre_snapshot ?? <em>Sin identificar</em>} ·{" "}
-              <strong>Entrega:</strong> {detalle.pedido.fecha_entrega ?? "Sin fecha"}
-            </p>
-
-            <h4>Partidas ({detalle.pedido.detalles.length})</h4>
+      {!cargando && pedidos.length > 0 && (
+        <>
+          <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Producto</th>
-                  <th>SKU</th>
-                  <th>Cantidad</th>
-                  <th>Unidad</th>
+                  <th>Código</th>
+                  <th>Promotor</th>
+                  <th>Cliente</th>
+                  <th className="col-hide-sm">Entrega</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
                 </tr>
               </thead>
               <tbody>
-                {detalle.pedido.detalles.map((d) => (
-                  <tr key={d.detalle_id}>
-                    <td>{d.producto_nombre_snapshot}</td>
-                    <td>{d.sku_snapshot ?? <em>null</em>}</td>
-                    <td>{d.cantidad_solicitada}</td>
-                    <td>{d.unidad_solicitada ?? <em>sin unidad</em>}</td>
+                {pedidos.map((p) => (
+                  <tr key={p.pedido_id}>
+                    <td>
+                      <code>{p.codigo_pedido}</code>
+                    </td>
+                    <td>{p.promotor_codigo}</td>
+                    <td>{p.cliente_nombre_snapshot ?? <em>Sin cliente</em>}</td>
+                    <td className="col-hide-sm muted">{p.fecha_entrega ?? "Sin fecha"}</td>
+                    <td>
+                      <BadgeEstado texto={p.estado} variante={variantePedido(p.estado)} />
+                    </td>
+                    <td>
+                      <button
+                        className="btn btn-sec btn-sm"
+                        type="button"
+                        onClick={() => cargarDetalle(p.pedido_id)}
+                      >
+                        Ver detalle
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </div>
+          <Paginacion
+            pagina={paginacion.pagina}
+            totalPaginas={paginacion.total_paginas}
+            total={paginacion.total}
+            cargando={cargando}
+            onCambiarPagina={cargarListado}
+          />
+        </>
+      )}
+
+      <ModalDetalle
+        abierto={Boolean(detalle)}
+        titulo={detalle ? `Pedido ${detalle.pedido.codigo_pedido}` : ""}
+        onCerrar={() => setDetalle(null)}
+        secciones={
+          detalle
+            ? [
+                {
+                  titulo: "Datos generales y trazabilidad",
+                  campos: [
+                    { etiqueta: "Código", valor: detalle.pedido.codigo_pedido },
+                    { etiqueta: "Estado", valor: detalle.pedido.estado },
+                    { etiqueta: "Promotor", valor: detalle.pedido.promotor_codigo },
+                    {
+                      etiqueta: "Cliente",
+                      valor: detalle.pedido.cliente_nombre_snapshot,
+                    },
+                    { etiqueta: "Fecha pedido", valor: detalle.pedido.fecha_pedido },
+                    { etiqueta: "Fecha entrega", valor: detalle.pedido.fecha_entrega },
+                    { etiqueta: "Hora entrega", valor: detalle.pedido.hora_entrega },
+                    {
+                      etiqueta: "Origen",
+                      valor: `Mensaje #${detalle.pedido.mensaje_id ?? "histórico"} / Extracción #${
+                        detalle.pedido.extraccion_id ?? "histórico"
+                      }`,
+                    },
+                    { etiqueta: "Notas", valor: detalle.pedido.notas },
+                  ],
+                },
+              ]
+            : []
+        }
+      >
+        {detalle && (
+          <>
+            <div className="detail-section">
+              <h4>Partidas ({detalle.pedido.detalles.length})</h4>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Producto</th>
+                      <th>SKU</th>
+                      <th>Cantidad</th>
+                      <th>Unidad</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {detalle.pedido.detalles.map((d) => (
+                      <tr key={d.detalle_id}>
+                        <td>{d.producto_nombre_snapshot}</td>
+                        <td>{d.sku_snapshot ?? <em>null</em>}</td>
+                        <td>{d.cantidad_solicitada}</td>
+                        <td>{d.unidad_solicitada ?? <em>sin unidad</em>}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
 
             {detalle.historial?.length > 0 && (
-              <>
-                <h4>Historial</h4>
+              <div className="detail-section">
+                <h4>Historial ({detalle.historial.length})</h4>
                 <ul>
                   {detalle.historial.map((h) => (
                     <li key={h.historial_id} className="muted">
@@ -914,12 +1085,12 @@ function PedidosVista({ pedidoInicialId, onLimpiarPedidoInicial, onSesionExpirad
                     </li>
                   ))}
                 </ul>
-              </>
+              </div>
             )}
-          </div>
+          </>
         )}
-      </section>
-    </div>
+      </ModalDetalle>
+    </section>
   );
 }
 
@@ -928,6 +1099,7 @@ export default function App() {
   const [verificando, setVerificando] = useState(true);
   const [sesionExpirada, setSesionExpirada] = useState(false);
   const [vista, setVista] = useState("recepcion");
+  const [menuAbierto, setMenuAbierto] = useState(false);
   const [mensajeInicialId, setMensajeInicialId] = useState(null);
   const [pedidoInicialId, setPedidoInicialId] = useState(null);
 
@@ -955,6 +1127,7 @@ export default function App() {
     setUsuario(null);
     setMensajeInicialId(null);
     setPedidoInicialId(null);
+    setMenuAbierto(false);
     setVista("recepcion");
   }
 
@@ -971,6 +1144,11 @@ export default function App() {
   function manejarSesionExpirada() {
     limpiarEstadoSesion();
     setSesionExpirada(true);
+  }
+
+  function navegar(destino) {
+    setVista(destino);
+    setMenuAbierto(false);
   }
 
   if (verificando) {
@@ -999,40 +1177,52 @@ export default function App() {
   return (
     <div className="layout">
       <header className="topbar">
-        <div className="brand">Green Gold — Gestión de Pedidos</div>
-        <nav className="nav">
+        <div className="topbar-head">
+          <div className="brand">Green Gold — Gestión de Pedidos</div>
+          <button
+            type="button"
+            className="nav-toggle"
+            aria-expanded={menuAbierto}
+            aria-label="Abrir menú de navegación"
+            onClick={() => setMenuAbierto((v) => !v)}
+          >
+            {menuAbierto ? "Cerrar menú" : "Menú"}
+          </button>
+        </div>
+
+        <nav className={`nav ${menuAbierto ? "nav-abierta" : ""}`}>
           <button
             type="button"
             className={vista === "recepcion" ? "activo" : ""}
-            onClick={() => setVista("recepcion")}
+            onClick={() => navegar("recepcion")}
           >
             Recepción
           </button>
           <button
             type="button"
             className={vista === "mensajes" ? "activo" : ""}
-            onClick={() => setVista("mensajes")}
+            onClick={() => navegar("mensajes")}
           >
             Mensajes y Extracciones
           </button>
           <button
             type="button"
             className={vista === "pedidos" ? "activo" : ""}
-            onClick={() => setVista("pedidos")}
+            onClick={() => navegar("pedidos")}
           >
             Pedidos
           </button>
           <button
             type="button"
             className={vista === "clientes" ? "activo" : ""}
-            onClick={() => setVista("clientes")}
+            onClick={() => navegar("clientes")}
           >
             Clientes
           </button>
           <button
             type="button"
             className={vista === "productos" ? "activo" : ""}
-            onClick={() => setVista("productos")}
+            onClick={() => navegar("productos")}
           >
             Productos
           </button>
@@ -1041,7 +1231,7 @@ export default function App() {
             <button
               type="button"
               className={vista === "promotores" ? "activo" : ""}
-              onClick={() => setVista("promotores")}
+              onClick={() => navegar("promotores")}
             >
               Promotores
             </button>
@@ -1050,17 +1240,18 @@ export default function App() {
             <button
               type="button"
               className={vista === "usuarios" ? "activo" : ""}
-              onClick={() => setVista("usuarios")}
+              onClick={() => navegar("usuarios")}
             >
               Usuarios
             </button>
           )}
         </nav>
+
         <div className="user-bar">
           <span>
             {usuario.nombre} ({usuario.rol})
           </span>
-          <button className="btn btn-sec" type="button" onClick={cerrarSesion}>
+          <button className="btn btn-sec btn-sm" type="button" onClick={cerrarSesion}>
             Salir
           </button>
         </div>
